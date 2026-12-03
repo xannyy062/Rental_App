@@ -8,6 +8,8 @@ from rental_app.config import Settings
 
 logger = structlog.get_logger()
 
+_REQUEST_FAILURE_LOGGED = "_rental_app_request_failure_logged"
+
 UVICORN_EVENTS = {
     "Started server process [%d]": "uvicorn_process_started",
     "Finished server process [%d]": "uvicorn_process_stopped",
@@ -21,6 +23,11 @@ UVICORN_EVENTS = {
     "Exception in ASGI application\n": "uvicorn_asgi_error",
     "Invalid HTTP request received.": "uvicorn_invalid_http_request",
 }
+
+
+def mark_request_failure_logged(error: Exception) -> None:
+    """Mark the exception instance that middleware is about to re-raise."""
+    vars(error)[_REQUEST_FAILURE_LOGGED] = True
 
 
 class UvicornLogHandler(logging.Handler):
@@ -37,6 +44,9 @@ class UvicornLogHandler(logging.Handler):
         error = record.exc_info[1] if record.exc_info else message
         fields: dict[str, str | int] = {}
         if isinstance(error, BaseException):
+            # Uvicorn receives the same exception after the request context is cleared.
+            if event == "uvicorn_asgi_error" and vars(error).pop(_REQUEST_FAILURE_LOGGED, False):
+                return
             fields["error_type"] = type(error).__name__
         if isinstance(error, OSError) and isinstance(error.errno, int):
             fields["errno"] = error.errno

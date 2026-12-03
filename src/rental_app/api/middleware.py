@@ -10,6 +10,8 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
+from rental_app.logging import mark_request_failure_logged
+
 REQUEST_ID_HEADER = "X-Request-Id"
 REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
 HTTP_METHODS = frozenset(
@@ -75,6 +77,7 @@ class RequestContextMiddleware:
                 duration_ms=(perf_counter() - start) * 1000,
                 error_type=type(error).__name__,
             )
+            mark_request_failure_logged(error)
             raise
         else:
             log = logger.error if status_code >= 500 else logger.info
