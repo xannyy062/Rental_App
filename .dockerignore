@@ -1,0 +1,30 @@
+# Include only inputs required to build the backend image.
+**
+!Dockerfile
+!.python-version
+!pyproject.toml
+!uv.lock
+!LICENSE
+!src/
+!src/**
+
+# Exclude local files and generated artifacts even inside src/.
+**/.env
+**/.env.*
+**/.envrc
+**/*.local
+**/*.pem
+**/*.key
+**/secrets/
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.pytest_cache/
+**/.coverage*
+**/coverage.xml
+**/htmlcov/
+**/tmp/
+**/*.log
+**/*.swp
