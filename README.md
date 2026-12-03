@@ -56,6 +56,42 @@ uv run mypy src/
 uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=70
 ```
 
+## Запуск в Docker Compose
+
+Понадобятся Git, запущенный Docker Engine для Linux-контейнеров, Docker Compose v2 или новее и
+доступ к реестрам образов и PyPI. На хосте должен быть свободен порт 8080.
+Из корня клонированного репозитория выполните в PowerShell:
+
+```powershell
+docker compose up -d --build
+curl.exe --fail http://localhost:8080/health
+curl.exe --fail http://localhost:8080/version
+```
+
+В Bash используйте `curl`. API запускается после готовности PostgreSQL по `pg_isready`.
+Когда API готов, `/health` возвращает `{"status":"ok"}`, а `/version` по умолчанию —
+`{"version":"0.0.0-dev","environment":"test"}`. Если запрос сделан до старта API, повторите его.
+
+Настройки `DATABASE_URL`, `PORT`, `LOG_LEVEL` и `ENVIRONMENT` заданы в `compose.yaml`.
+Compose не передаёт локальный `.env` в контейнер. В контейнере DSN указывает на `db:5432`
+во внутренней сети, а `localhost` из `.env.example` относится к запуску через uv на хосте.
+Реквизиты PostgreSQL в Compose предназначены для локальной демонстрации. Порт базы наружу не опубликован.
+`APP_VERSION` передаётся только при сборке: значение из окружения оболочки имеет приоритет
+над значением из локального `.env`, затем применяется значение по умолчанию.
+Чтобы сменить версию, задайте `APP_VERSION` и повторите сборку через `docker compose up -d --build`.
+
+Для проверки JSON-журнала отправьте запрос с известным идентификатором и найдите запись
+с этим `request_id` в журнале API:
+
+```powershell
+curl.exe --fail -H "X-Request-Id: compose-check-1" http://localhost:8080/version
+docker compose logs --no-log-prefix api
+```
+
+Команда `docker compose down` останавливает стенд. Данные PostgreSQL сохраняются
+в именованном томе `pgdata` и используются при следующем запуске.
+Опция `-v` у `docker compose down` удаляет том вместе с данными.
+
 ## Журнал приложения
 
 В среде `development` журнал выводится в читаемом виде, а в `test` и `production` — по одному
