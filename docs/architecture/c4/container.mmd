@@ -1,0 +1,42 @@
+flowchart TB
+    G["Гость / съёмщик / рентье / модератор<br/>[Люди]"]
+    MAP["OSM-совместимые тайлы и геокодирование<br/>[Внешняя система; поставщик TBD]"]
+    SMTP["Почтовый сервис<br/>[Внешняя система; SMTP]"]
+    subgraph APP["Rental App — граница системы"]
+        UI["Веб-приложение SPA<br/>[Vue 3, Vite, JS, Pinia, Leaflet]<br/>Клиентские сценарии"]
+        NG["Nginx<br/>[Web server / reverse proxy]"]
+        API["API и WebSocket<br/>[Python, FastAPI, Pydantic]<br/>Модульный монолит, Mock Payment Gateway"]
+        WORK["Worker<br/>[Python, RabbitMQ client]<br/>Обработка событий, email, PDF по R-08"]
+        SCHED["Планировщик<br/>[Python, APScheduler]<br/>Дедлайны, заселение, завершение"]
+        DB[("PostgreSQL<br/>Брони, блокировки, сделки, чат, история")]
+        FILES[("S3-совместимое хранилище<br/>Фото и приватные PDF")]
+        MQ["RabbitMQ<br/>События и очереди"]
+        CACHE[("Valkey<br/>Кеш, вспомогательные данные")]
+        OBS["Наблюдаемость<br/>Prometheus, Grafana, OpenTelemetry<br/>Получатель трассировок TBD"]
+    end
+    G -->|HTTPS| NG
+    NG -->|Отдаёт SPA в браузер| UI
+    UI -->|HTTPS REST, WSS| NG
+    NG -->|HTTP REST, WebSocket| API
+    UI -->|Тайлы карты| MAP
+    API -->|Геокодирование при необходимости| MAP
+    API -->|SQL asyncpg| DB
+    API -->|S3 API| FILES
+    API -->|Кеш| CACHE
+    API -->|События после commit| MQ
+    WORK -->|Получает события| MQ
+    WORK -->|SQL через модули приложения| DB
+    WORK -->|S3 API| FILES
+    WORK -->|Кеш и дедупликация| CACHE
+    WORK -->|SMTP| SMTP
+    SCHED -->|Команды модулей, SQL| DB
+    SCHED -->|События после commit| MQ
+    API -.->|Метрики и трассы| OBS
+    WORK -.->|Метрики и трассы| OBS
+    SCHED -.->|Метрики и трассы| OBS
+    classDef person fill:#174c7b,color:#fff,stroke:#174c7b
+    classDef container fill:#287bb5,color:#fff,stroke:#185b90
+    classDef external fill:#68747e,color:#fff,stroke:#505b65
+    class G person
+    class UI,NG,API,WORK,SCHED,DB,FILES,MQ,CACHE,OBS container
+    class MAP,SMTP external

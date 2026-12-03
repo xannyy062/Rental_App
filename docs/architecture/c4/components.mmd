@@ -1,0 +1,69 @@
+flowchart TB
+    NG["Nginx [Контейнер]"]
+    SCH["APScheduler [Процесс того же приложения]"]
+    WORK["Worker [Процесс того же приложения]"]
+    DB[("PostgreSQL [Контейнер]")]
+    S3[("S3 [Контейнер]")]
+    MQ["RabbitMQ [Контейнер]"]
+    CACHE[("Valkey [Контейнер]")]
+    SMTP["SMTP [Внешняя система]"]
+    MAP["OSM-совместимый сервис [Внешняя система]"]
+    subgraph API["Серверное приложение — модули монолита"]
+        HTTP["REST API / WebSocket<br/>FastAPI, Pydantic, проверка прав"]
+        USERS["Профили и отзывы<br/>Регистрация, JWT, Argon2id, рейтинг"]
+        LIST["Объявления и модерация<br/>Версии, фото, жалобы"]
+        SEARCH["Поиск и карта<br/>Фильтры, координаты, доступность"]
+        BOOK["Бронирование<br/>Заявки, блокировки, статусы, сроки"]
+        PAY["Оплата<br/>Виртуальное удержание, возврат, выплата, комиссия"]
+        DOC["Договор<br/>WeasyPrint, PDF, email-коды"]
+        CHAT["Чат<br/>Диалоги, сообщения, WebSocket"]
+        NOTIF["Уведомления<br/>In-app и email"]
+        PORTS["Адаптеры инфраструктуры<br/>SQL-репозитории, S3, SMTP, события и кеш"]
+        MOCK["Mock Payment Gateway<br/>Внутренний адаптер, без реальных операций"]
+    end
+    NG --> HTTP
+    HTTP --> USERS
+    HTTP --> LIST
+    HTTP --> SEARCH
+    HTTP --> BOOK
+    HTTP --> PAY
+    HTTP --> DOC
+    HTTP --> CHAT
+    HTTP --> NOTIF
+    SEARCH -->|Одобренные версии| LIST
+    SEARCH -->|Доступность| BOOK
+    BOOK -->|Проверить жильё и цену| LIST
+    BOOK -->|Сформировать договор| DOC
+    BOOK -->|Команды расчёта| PAY
+    USERS -->|Проверить завершённую аренду| BOOK
+    LIST -->|Решение по жалобе| BOOK
+    BOOK -->|Запрос возврата по решению| PAY
+    SCH -->|Проверка сроков и переходов| BOOK
+    SCH -->|Выплата после заселения| PAY
+    PAY --> MOCK
+    PAY -.->|Факт оплаты или возврата| MQ
+    DOC -.->|Факт двух подписей| MQ
+    BOOK -.->|BookingStatusChanged| MQ
+    LIST -.->|Решение модерации| MQ
+    CHAT -.->|MessageSent| MQ
+    MQ --> WORK
+    WORK -->|Вызывает обработчик события| NOTIF
+    WORK -.->|Политики оплаты и подписи| BOOK
+    WORK -.->|PDF при асинхронном варианте R-08| DOC
+    USERS --> PORTS
+    LIST --> PORTS
+    SEARCH --> PORTS
+    BOOK --> PORTS
+    PAY --> PORTS
+    DOC --> PORTS
+    CHAT --> PORTS
+    NOTIF --> PORTS
+    PORTS --> DB
+    PORTS --> S3
+    PORTS --> CACHE
+    PORTS --> SMTP
+    SEARCH --> MAP
+    classDef comp fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef ext fill:#e5e7eb,stroke:#6b7280,color:#111827
+    class HTTP,USERS,LIST,SEARCH,BOOK,PAY,DOC,CHAT,NOTIF,PORTS,MOCK comp
+    class NG,SCH,WORK,DB,S3,MQ,CACHE,SMTP,MAP ext
