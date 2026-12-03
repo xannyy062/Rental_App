@@ -49,7 +49,7 @@ flowchart TB
     MQ --> WORK
     WORK -->|Вызывает обработчик события| NOTIF
     WORK -.->|Политики оплаты и подписи| BOOK
-    WORK -.->|PDF при асинхронном варианте R-08| DOC
+    WORK -.->|Асинхронная генерация PDF по R-08| DOC
     USERS --> PORTS
     LIST --> PORTS
     SEARCH --> PORTS
