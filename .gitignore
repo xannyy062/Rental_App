@@ -15,6 +15,14 @@ desktop.ini
 .env
 .env.local
 *.local
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
 
 
 # Артефакты сборки (понадобятся с М03)
