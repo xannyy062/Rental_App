@@ -1,0 +1,161 @@
+classDiagram
+    direction TB
+    class BookingRouter {
+        +create()
+        +list()
+        +retrieve()
+        +confirm()
+        +reject()
+        +cancel()
+    }
+    class BookingRequest {
+        +listing_id UUID
+        +start_date date
+        +end_date date
+        +validate()
+    }
+    class BookingResponse {
+        +id UUID
+        +status BookingStatus
+        +total_price Decimal
+    }
+    class BookingService {
+        +create_request(tenant_id, listing_id, period)
+        +confirm(booking_id, landlord_id)
+        +reject(booking_id, landlord_id)
+        +cancel(booking_id, actor_id, reason)
+        +mark_paid(booking_id, payment_id)
+        +mark_signed(booking_id, contract_id)
+        +mark_checkin(booking_id, now)
+        +complete(booking_id, now)
+        +expire_overdue(now) int
+    }
+    class BookingSelectors {
+        +get(booking_id)
+        +for_tenant(user_id)
+        +for_landlord(user_id)
+        +has_completed(tenant_id, landlord_id)
+    }
+    class AvailabilityService {
+        +is_free(unit_id, period) bool
+        +block(booking) BlockedPeriod
+        +release(booking)
+        +occupied_unit_ids(period) set
+    }
+    class Booking {
+        +id UUID
+        +listing_id UUID
+        +availability_unit_id UUID
+        +tenant_id UUID
+        +landlord_id UUID
+        +listing_version_id UUID
+        +start_date date
+        +end_date date
+        +status BookingStatus
+        +total_price Decimal
+        +created_at datetime
+        +deadline_at datetime
+        +checkin_at datetime
+        +checkout_at datetime
+        +checked_in_at datetime
+        +can_move_to(status) bool
+        +is_final() bool
+    }
+    class BookingStatus {
+        <<enumeration>>
+        PENDING
+        CONFIRMED
+        PAID
+        SIGNED
+        COMPLETED
+        REJECTED
+        EXPIRED
+        CANCELLED
+    }
+    class BlockedPeriod {
+        +id UUID
+        +availability_unit_id UUID
+        +booking_id UUID
+        +period daterange
+        +active bool
+    }
+    class BookingRepository {
+        <<interface>>
+        +get_for_update(id)
+        +add(booking)
+        +save(booking)
+        +find_due(now)
+    }
+    class AvailabilityRepository {
+        <<interface>>
+        +insert_block(period)
+        +release(booking_id)
+        +find_overlaps(unit_id, period)
+    }
+    class UnitOfWork {
+        <<interface>>
+        +begin()
+        +commit()
+        +rollback()
+    }
+    class PostgresBookingRepository
+    class PostgresAvailabilityRepository
+    class BookingStatusChanged {
+        +event_id UUID
+        +booking_id UUID
+        +old_status BookingStatus
+        +new_status BookingStatus
+        +actor_id UUID
+        +occurred_at datetime
+    }
+    class BookingError
+    class DatesUnavailable
+    class InvalidTransition
+    class CancellationTooLate
+    class PermissionDenied
+    class DeadlineExceeded
+    class ListingsPort {
+        <<interface>>
+        +get_approved_listing(id)
+    }
+    class PaymentsPort {
+        <<interface>>
+        +refund(booking_id)
+    }
+    class ContractsPort {
+        <<interface>>
+        +create_for_booking(booking_id)
+    }
+    class EventPort {
+        <<interface>>
+        +record(event)
+    }
+    class Scheduler
+    class Notifications
+    BookingRouter ..> BookingRequest : validates
+    BookingRouter ..> BookingResponse : returns
+    BookingRouter --> BookingService : commands
+    BookingRouter --> BookingSelectors : queries
+    BookingService --> Booking : transitions
+    BookingService --> AvailabilityService : dates
+    BookingService --> UnitOfWork : transaction
+    BookingService --> BookingRepository : persistence
+    BookingSelectors --> BookingRepository : reads
+    Booking --> BookingStatus
+    Booking "1" --> "0..1" BlockedPeriod : blocking interval
+    AvailabilityService --> AvailabilityRepository
+    BookingRepository <|.. PostgresBookingRepository
+    AvailabilityRepository <|.. PostgresAvailabilityRepository
+    BookingService --> ListingsPort
+    BookingService --> PaymentsPort
+    BookingService --> ContractsPort
+    BookingService --> EventPort
+    BookingService ..> BookingStatusChanged : records
+    BookingService ..> BookingError : raises
+    BookingError <|-- DatesUnavailable
+    BookingError <|-- InvalidTransition
+    BookingError <|-- CancellationTooLate
+    BookingError <|-- PermissionDenied
+    BookingError <|-- DeadlineExceeded
+    Scheduler --> BookingService : deadline and completion
+    Notifications ..> BookingStatusChanged : consumes
