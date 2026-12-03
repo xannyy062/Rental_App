@@ -81,7 +81,9 @@ def test_import_does_not_create_application() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_main_starts_uvicorn_with_validated_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_starts_uvicorn_with_validated_configuration(
+    monkeypatch: pytest.MonkeyPatch, isolated_logging: None
+) -> None:
     monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
     monkeypatch.setenv("PORT", "8175")
     monkeypatch.setenv("LOG_LEVEL", "warning")
@@ -95,7 +97,13 @@ def test_main_starts_uvicorn_with_validated_configuration(monkeypatch: pytest.Mo
     (app,) = run.call_args.args
     assert isinstance(app, FastAPI)
     assert app.version == "1.2.3"
-    assert run.call_args.kwargs == {"host": "0.0.0.0", "port": 8175, "log_level": "warning"}
+    assert run.call_args.kwargs == {
+        "host": "0.0.0.0",
+        "port": 8175,
+        "log_level": "warning",
+        "log_config": None,
+        "access_log": False,
+    }
 
 
 @pytest.mark.parametrize(
@@ -126,6 +134,7 @@ def test_module_exits_with_safe_configuration_error(dotenv: str, expected: str) 
     )
 
     assert result.returncode == 1
+    assert "configuration_invalid" in result.stderr
     assert expected in result.stderr
     output = result.stdout + result.stderr
     assert "private-password" not in output

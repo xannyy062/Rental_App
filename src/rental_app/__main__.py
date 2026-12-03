@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from rental_app.app import create_app
 from rental_app.config import get_settings
+from rental_app.logging import configure_logging
 
 FIELD_MESSAGES = {
     "database_url": "expected a PostgreSQL DSN",
@@ -22,21 +23,23 @@ def main() -> int:
         for issue in error.errors(include_input=False, include_context=False, include_url=False):
             field = str(issue["loc"][0])
             if issue["type"] == "extra_forbidden":
-                print("Invalid configuration in .env: unknown setting", file=sys.stderr)
+                message = "Invalid configuration in .env: unknown setting"
             elif field in FIELD_MESSAGES:
-                message = (
-                    "required setting" if issue["type"] == "missing" else FIELD_MESSAGES[field]
-                )
-                print(f"Invalid configuration for {field.upper()}: {message}", file=sys.stderr)
+                reason = "required setting" if issue["type"] == "missing" else FIELD_MESSAGES[field]
+                message = f"Invalid configuration for {field.upper()}: {reason}"
             else:
-                print("Invalid application configuration", file=sys.stderr)
+                message = "Invalid application configuration"
+            print(f"configuration_invalid: {message}", file=sys.stderr)
         return 1
 
+    configure_logging(settings)
     uvicorn.run(
         create_app(settings),
         host="0.0.0.0",
         port=settings.port,
         log_level=settings.log_level,
+        log_config=None,
+        access_log=False,
     )
     return 0
 

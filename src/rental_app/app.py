@@ -1,16 +1,36 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import structlog
 from fastapi import FastAPI
 
+from rental_app.api.middleware import RequestContextMiddleware, internal_server_error
 from rental_app.api.system import router as system_router
 from rental_app.config import Settings, get_settings
+
+logger = structlog.get_logger()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = get_settings() if settings is None else settings
-    app = FastAPI(title="Rental App API", version=resolved_settings.app_version)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        logger.info(
+            "service_started",
+            version=resolved_settings.app_version,
+            environment=resolved_settings.environment,
+            port=resolved_settings.port,
+        )
+        yield
+
+    app = FastAPI(title="Rental App API", version=resolved_settings.app_version, lifespan=lifespan)
 
     def app_settings() -> Settings:
         return resolved_settings
 
     app.dependency_overrides[get_settings] = app_settings
+    app.add_middleware(RequestContextMiddleware)
+    app.add_exception_handler(Exception, internal_server_error)
     app.include_router(system_router)
     return app

@@ -53,8 +53,34 @@ uv lock --check
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy src/
-uv run pytest --cov=src --cov-fail-under=70
+uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=70
 ```
+
+## Журнал приложения
+
+В среде `development` журнал выводится в читаемом виде, а в `test` и `production` — по одному
+JSON-объекту на строку. Рабочий журнал направляется в stdout. Уровень задаёт `LOG_LEVEL` в
+`.env` или в окружении процесса. Допустимые значения — `debug`, `info` (по умолчанию),
+`warning` и `error`. Ошибки валидации при запуске выводятся в stderr без входных значений.
+
+`X-Request-Id` связывает ответ с записью в журнале. Сервер сохраняет один идентификатор длиной
+1–64 символа из набора `A–Z`, `a–z`, `0–9`, `.`, `-`, `_`. В остальных случаях он
+создаёт UUID v4. В PowerShell отправьте запрос с собственным идентификатором.
+
+```powershell
+curl.exe -i -H "X-Request-Id: manual-check-1" http://localhost:8080/version
+```
+
+Так выглядит запись в среде `test`.
+
+```json
+{"path":"/version","status_code":200,"duration_ms":13.308600056916475,"event":"request_handled","method":"GET","request_id":"manual-check-1","level":"info","timestamp":"2026-12-03T18:24:53.268438Z"}
+```
+
+В журнал попадают шаблоны зарегистрированных маршрутов, для остальных используется
+`<unmatched>`. Query string, тела, заголовки авторизации, cookie и текст исключений
+исключены из журнала. Корректный по формату идентификатор всё равно получен от клиента.
+Используйте для него технические значения без персональных данных и секретов.
 
 ## Как внести изменение
 
