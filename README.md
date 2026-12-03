@@ -16,7 +16,33 @@ Rental App — платформа аренды жилья между частн�
 
 ## Как запустить
 
-На текущем этапе кода нет — проект находится в стадии проектирования. Команды запуска, окружение и проверки будут добавлены в ЛР 3 (М07–М08). Не считать будущие команды уже работающими.
+Для локального запуска backend установите [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Команды проверены с uv 0.13.12.
+Команда `uv sync --locked` использует Python из `.python-version` и зависимости из `uv.lock`.
+Выполните из корня репозитория в PowerShell:
+
+```powershell
+uv sync --locked
+Copy-Item .env.example .env
+uv run python -m rental_app
+```
+
+В Bash для копирования используйте `cp .env.example .env`. Если `.env` уже настроен, используйте его.
+Откройте [Swagger UI](http://localhost:8080/docs) или [схему OpenAPI](http://localhost:8080/openapi.json).
+При другом значении `PORT` подставьте его в адрес.
+
+`DATABASE_URL` обязателен и должен быть DSN PostgreSQL. Для запуска каркаса достаточно
+демонстрационного DSN из примера. Переменные окружения переопределяют значения из `.env`.
+
+Проверки backend:
+
+```bash
+uv lock --check
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy src/
+uv run pytest --cov=src --cov-fail-under=70
+```
 
 ## Как внести изменение
 

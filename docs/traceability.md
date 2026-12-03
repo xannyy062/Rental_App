@@ -33,12 +33,12 @@ BR-01–BR-03 и NFR-01–NFR-09 — проектные цели; NFR-10 фик�
 | NFR-01 | p95 поиска ≤500 мс | Should | Съёмщик, сценарий поиска | [0005](adr/0005-catalog-caching.md) | — | — | Спроектировано |
 | NFR-02 | 20/20 переходов при отказе SMTP, 0 потерянных in-app | Must | Эксплуатация, AC-12.2 | [0003](adr/0003-architecture-style.md) | — | — | Спроектировано |
 | NFR-03 | 0 из 20 неразрешённых действий/раскрытий | Must | Стороны, модератор | [0004](adr/0004-authentication-strategy.md) | — | — | Спроектировано |
-| NFR-04 | ≥70% строк домена, тесты ≤60 секунд | Should | Разработка | [0002](adr/0002-backend-language.md), [0003](adr/0003-architecture-style.md) | — | — | Спроектировано |
-| NFR-05 | ≤5 команд, ≤10 минут до запуска | Should | Эксплуатация, разработка | [0002](adr/0002-backend-language.md), [0003](adr/0003-architecture-style.md) | — | — | Спроектировано |
+| NFR-04 | ≥70% строк домена, тесты ≤60 секунд | Should | Разработка | [0002](adr/0002-backend-language.md), [0003](adr/0003-architecture-style.md) | — | Pytest и порог 70% строк `src/` для каркаса | Каркас проверен, доменные тесты и замер на 4 vCPU впереди |
+| NFR-05 | ≤5 команд, ≤10 минут до запуска | Should | Эксплуатация, разработка | [0002](adr/0002-backend-language.md), [0003](adr/0003-architecture-style.md) | — | Установка по `uv.lock` и получение `/openapi.json` | Локальный запуск каркаса проверен, замер стенда с Compose впереди |
 | NFR-06 | 20 задач за 60 секунд после готовности; 0 двойных денег | Must | Эксплуатация, AC-18.3 | [0003](adr/0003-architecture-style.md) | — | — | Спроектировано |
 | NFR-07 | 0 несовместимых ответов; обнаружен намеренный дефект | Should | Разработка | [0002](adr/0002-backend-language.md), [0003](adr/0003-architecture-style.md) | — | — | Спроектировано |
 | NFR-08 | 20 конкурирующих запросов: максимум 1 бронь | Must | BR-BOOK-08, AC-08.4 | [0003](adr/0003-architecture-style.md), [0005](adr/0005-catalog-caching.md) | — | — | Спроектировано |
-| NFR-09 | 20/20 request_id найдены, 0 секретов в логах | Should | Эксплуатация | [0002](adr/0002-backend-language.md), [0003](adr/0003-architecture-style.md), [0004](adr/0004-authentication-strategy.md) | — | — | Спроектировано |
+| NFR-09 | 20/20 request_id найдены, 0 секретов в логах | Should | Эксплуатация | [0002](adr/0002-backend-language.md), [0003](adr/0003-architecture-style.md), [0004](adr/0004-authentication-strategy.md) | — | Проверка stderr и stdout при отказе запуска из-за конфигурации | Безопасный вывод ошибок конфигурации проверен, проверка журналов по request_id впереди |
 | NFR-10 | 20/20 первоначальных PDF готовы ≤10 с | Should | R-08, FR-04, съёмщик и рентье | [0003](adr/0003-architecture-style.md) | — | — | Спроектировано |
 
 ## Ограничения
