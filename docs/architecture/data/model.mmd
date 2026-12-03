@@ -1,0 +1,397 @@
+%% ЛР 2Г — логическая ER-модель, проект для ревью.
+%% UUID — технические ключи; timestamptz — моменты, date — календарные даты Asia/Omsk.
+%% numeric — точность денежных сумм (NUMERIC(14,2), проект); jsonb rental_terms — неизменяемый снимок.
+%% rental_units и идентичность доступности — R-06; signature_codes — R-07; contract_versions — R-08.
+%% refresh_sessions / idempotency_keys / outbox_events — технические проектные сущности ADR.
+%% Составные UNIQUE указаны комментариями. FK с o| на родительской стороне — nullable.
+%% outbox_events.aggregate_id — полиморфная ссылка без FK; источник определяется aggregate_type.
+%% rental_units не подтверждают право собственности; идентичность жилья и уникальность — R-06.
+%% Отдельные строки скрываются/помечаются; исторические записи не удаляются.
+%% После заселения поздняя отмена сокращает period до min(end_date, день отмены Asia/Omsk + 1); исходные даты bookings неизменны.
+%% EXCLUDE USING GiST для активных period; сохранённый интервал деактивируется после его окончания.
+%% REFUNDED по активной оплаченной сделке требует CANCELLED в той же транзакции; COMPLETED сохраняется.
+%% Оценка reviews.rating — целое 1..5; расчёты округляются ROUND_HALF_UP.
+%% Ограничения, индексы, проверки и физические типы уточняются в ЛР 4А.
+%% nullable: confirmed_at, checked_in_at, effective_end_date до факта; технические метки/ключи до наступления события; actor_id у автоматических переходов.
+%% Все FK на версии/тарифы, жильё и стороны Booking должны согласовываться с одним Listing.
+%% Составная уникальность: landlord_id + normalized_address; listing_version_id + rental_type; contract_version_id + kind.
+%% Дочерние административные решения сохраняют причину и автора; optional complaint_decision_id.
+%% Не хранить открытый OTP: signature_deliveries содержит только временный шифртекст, очищаемый после доставки/истечения.
+erDiagram
+    accounts {
+        uuid id PK
+        string email UK
+        string phone
+        string display_name
+        string password_hash
+        boolean is_moderator
+        string status
+        timestamptz created_at
+        timestamptz blocked_at
+    }
+    account_status_decisions {
+        uuid id PK
+        uuid account_id FK
+        uuid moderator_id FK
+        uuid complaint_decision_id FK
+        string outcome
+        string reason
+        timestamptz created_at
+    }
+    refresh_sessions {
+        uuid id PK
+        uuid account_id FK
+        string token_digest UK
+        timestamptz expires_at
+        timestamptz revoked_at
+        timestamptz created_at
+    }
+    rental_units {
+        uuid id PK
+        uuid landlord_id FK
+        string city
+        string street
+        string building
+        string apartment
+        string normalized_address "unique with landlord_id"
+        timestamptz created_at
+    }
+    listings {
+        uuid id PK
+        uuid availability_unit_id FK, UK
+        uuid landlord_id FK
+        string visibility
+        boolean moderator_hidden
+        boolean account_hidden
+        string hide_reason
+        timestamptz created_at
+        timestamptz hidden_at
+    }
+    listing_visibility_decisions {
+        uuid id PK
+        uuid listing_id FK
+        uuid actor_id FK
+        uuid complaint_decision_id FK
+        string outcome
+        string reason
+        timestamptz created_at
+    }
+    listing_versions {
+        uuid id PK
+        uuid listing_id FK
+        int version_number "unique within listing"
+        string moderation_status
+        string public_address
+        string private_address
+        string district
+        decimal latitude
+        decimal longitude
+        int rooms
+        string description
+        string rules
+        timestamptz created_at
+    }
+    rental_tariffs {
+        uuid id PK
+        uuid listing_version_id FK
+        string rental_type "unique with listing_version_id"
+        numeric rate
+        string currency
+        timestamptz created_at
+    }
+    listing_photos {
+        uuid id PK
+        uuid listing_version_id FK
+        string storage_key
+        int position "unique per version"
+        timestamptz created_at
+    }
+    amenities {
+        uuid id PK
+        string code UK
+        string name
+        timestamptz created_at
+    }
+    listing_amenities {
+        uuid id PK
+        uuid listing_version_id FK
+        uuid amenity_id FK "unique pair version and amenity"
+        timestamptz created_at
+    }
+    available_periods {
+        uuid id PK
+        uuid listing_version_id FK
+        date start_date
+        date end_date
+        timestamptz created_at
+    }
+    moderation_decisions {
+        uuid id PK
+        uuid listing_version_id FK
+        uuid moderator_id FK
+        string outcome
+        string reason
+        timestamptz created_at
+    }
+    bookings {
+        uuid id PK
+        uuid listing_id FK
+        uuid listing_version_id FK
+        uuid availability_unit_id FK
+        uuid tenant_id FK
+        uuid landlord_id FK
+        date start_date
+        date end_date
+        string status
+        numeric total_price
+        string currency
+        jsonb rental_terms
+        uuid rental_tariff_id FK
+        timestamptz confirmed_at
+        date effective_end_date
+        timestamptz deadline_at
+        timestamptz checkin_at
+        timestamptz checkout_at
+        timestamptz checked_in_at
+        timestamptz created_at
+    }
+    blocked_periods {
+        uuid id PK
+        uuid booking_id FK, UK
+        uuid availability_unit_id FK
+        daterange period
+        boolean active
+        timestamptz created_at
+        timestamptz released_at
+    }
+    booking_status_changes {
+        uuid id PK
+        uuid booking_id FK
+        uuid actor_id FK
+        string old_status
+        string new_status
+        string reason
+        timestamptz created_at
+    }
+    payments {
+        uuid id PK
+        uuid booking_id FK, UK
+        numeric total_amount
+        string currency
+        string status
+        timestamptz created_at
+    }
+    payment_operations {
+        uuid id PK
+        uuid payment_id FK
+        uuid complaint_decision_id FK
+        string kind
+        numeric amount
+        string currency
+        string operation_key UK
+        timestamptz created_at
+    }
+    rental_agreements {
+        uuid id PK
+        uuid booking_id FK, UK
+        string status
+        timestamptz created_at
+    }
+    contract_versions {
+        uuid id PK
+        uuid contract_id FK
+        int version_number "unique within agreement"
+        string content_digest
+        timestamptz created_at
+    }
+    pdf_generations {
+        uuid id PK
+        uuid contract_version_id FK
+        string kind "unique with contract_version_id"
+        string status
+        int attempt_count
+        timestamptz next_attempt_at
+        timestamptz lease_until
+        string error_code
+        string storage_key
+        string file_digest
+        timestamptz prepared_at
+        timestamptz created_at
+    }
+    signatures {
+        uuid id PK
+        uuid contract_version_id FK
+        uuid signer_id FK "unique per contract version"
+        string content_digest
+        timestamptz created_at
+    }
+    signature_codes {
+        uuid id PK
+        uuid contract_version_id FK
+        uuid recipient_id FK
+        string code_digest
+        int failed_attempts
+        timestamptz expires_at
+        timestamptz used_at
+        timestamptz invalidated_at
+        timestamptz created_at
+    }
+    signature_deliveries {
+        uuid id PK
+        uuid signature_code_id FK, UK
+        string encrypted_payload
+        string status
+        timestamptz expires_at
+        timestamptz sent_at
+        timestamptz created_at
+    }
+    conversations {
+        uuid id PK
+        uuid listing_id FK "unique with tenant and landlord"
+        uuid tenant_id FK
+        uuid landlord_id FK
+        timestamptz created_at
+    }
+    messages {
+        uuid id PK
+        uuid conversation_id FK
+        uuid sender_id FK
+        string client_message_key "unique per dialog and sender"
+        string body
+        timestamptz created_at
+    }
+    reviews {
+        uuid id PK
+        uuid booking_id FK
+        uuid author_id FK "unique per booking"
+        uuid recipient_id FK
+        int rating "1..5"
+        string body
+        timestamptz created_at
+    }
+    complaints {
+        uuid id PK
+        uuid reporter_id FK
+        uuid listing_id FK
+        uuid booking_id FK
+        string reason
+        string status
+        timestamptz created_at
+    }
+    complaint_decisions {
+        uuid id PK
+        uuid complaint_id FK, UK
+        uuid moderator_id FK
+        string outcome
+        string reason
+        timestamptz created_at
+    }
+    complaint_actions {
+        uuid id PK
+        uuid complaint_decision_id FK
+        string kind
+        uuid target_account_id FK
+        uuid target_listing_id FK
+        uuid target_booking_id FK
+        string status
+        timestamptz applied_at
+        timestamptz created_at
+    }
+    notifications {
+        uuid id PK
+        uuid recipient_id FK
+        uuid source_event_id "unique per recipient and kind"
+        string kind
+        string resource_type
+        uuid resource_id
+        timestamptz created_at
+    }
+    notification_deliveries {
+        uuid id PK
+        uuid notification_id FK
+        string channel
+        int attempt_number "unique per notification and channel"
+        string status
+        string error_code
+        timestamptz created_at
+    }
+    idempotency_keys {
+        uuid id PK
+        uuid account_id FK
+        string operation
+        string client_key "unique per account and operation"
+        string request_digest
+        int response_status
+        uuid resource_id
+        timestamptz expires_at
+        timestamptz created_at
+    }
+    outbox_events {
+        uuid id PK
+        string event_type
+        string aggregate_type
+        uuid aggregate_id
+        jsonb payload
+        timestamptz created_at
+        timestamptz published_at
+    }
+
+    accounts ||--o{ account_status_decisions : status_history
+    accounts ||--o{ account_status_decisions : moderator
+    complaint_decisions o|--o{ account_status_decisions : authorizes
+    accounts ||--o{ refresh_sessions : owns
+    accounts ||--o{ rental_units : offers
+    rental_units ||--o| listings : advertised_by
+    accounts ||--o{ listings : authors
+    listings ||--o{ listing_visibility_decisions : visibility_history
+    accounts ||--o{ listing_visibility_decisions : actor
+    complaint_decisions o|--o{ listing_visibility_decisions : authorizes
+    listings ||--|{ listing_versions : versions
+    listing_versions ||--|{ rental_tariffs : prices
+    listing_versions ||--o{ listing_photos : contains
+    listing_versions ||--o{ listing_amenities : includes
+    amenities ||--o{ listing_amenities : describes
+    listing_versions ||--o{ available_periods : offers
+    listing_versions ||--o{ moderation_decisions : reviewed_by
+    accounts ||--o{ moderation_decisions : decides
+    listings ||--o{ bookings : requested_for
+    listing_versions ||--o{ bookings : terms_from
+    rental_tariffs ||--o{ bookings : selected
+    rental_units ||--o{ bookings : reserved_for
+    accounts ||--o{ bookings : tenant
+    accounts ||--o{ bookings : landlord
+    bookings ||--o| blocked_periods : occupies
+    rental_units ||--o{ blocked_periods : has
+    bookings ||--|{ booking_status_changes : transitions
+    accounts o|--o{ booking_status_changes : actor
+    bookings ||--o| payments : settles
+    payments ||--|{ payment_operations : records
+    complaint_decisions o|--o{ payment_operations : authorizes
+    bookings ||--o| rental_agreements : documents
+    rental_agreements ||--o{ contract_versions : versions
+    contract_versions ||--o{ pdf_generations : prepares
+    contract_versions ||--o{ signatures : signed_by
+    accounts ||--o{ signatures : signer
+    contract_versions ||--o{ signature_codes : issues
+    accounts ||--o{ signature_codes : recipient
+    signature_codes ||--o| signature_deliveries : delivers
+    listings ||--o{ conversations : discussed_in
+    accounts ||--o{ conversations : tenant
+    accounts ||--o{ conversations : landlord
+    conversations ||--o{ messages : contains
+    accounts ||--o{ messages : sender
+    bookings ||--o{ reviews : reviewed
+    accounts ||--o{ reviews : author
+    accounts ||--o{ reviews : recipient
+    accounts ||--o{ complaints : reporter
+    listings o|--o{ complaints : listing_subject
+    bookings o|--o{ complaints : booking_subject
+    complaints ||--o| complaint_decisions : resolved_by
+    accounts ||--o{ complaint_decisions : moderator
+    complaint_decisions ||--o{ complaint_actions : measures
+    accounts o|--o{ complaint_actions : account_target
+    listings o|--o{ complaint_actions : listing_target
+    bookings o|--o{ complaint_actions : booking_target
+    accounts ||--o{ notifications : receives
+    notifications ||--o{ notification_deliveries : delivery
+    accounts ||--o{ idempotency_keys : uses
