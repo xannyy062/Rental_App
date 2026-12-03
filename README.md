@@ -34,6 +34,18 @@ uv run python -m rental_app
 `DATABASE_URL` обязателен и должен быть DSN PostgreSQL. Для запуска каркаса достаточно
 демонстрационного DSN из примера. Переменные окружения переопределяют значения из `.env`.
 
+Проверьте системные эндпоинты после запуска:
+
+```powershell
+curl.exe -i http://localhost:8080/health
+curl.exe -i http://localhost:8080/version
+```
+
+В Bash используйте `curl`. Оба запроса возвращают HTTP 200.
+`/health` отвечает `{"status":"ok"}` и проверяет только живость процесса.
+`/version` возвращает версию и среду из настроек приложения.
+Со значениями из `.env.example` ответ будет `{"version":"0.0.0-dev","environment":"development"}`.
+
 Проверки backend:
 
 ```bash
