@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from uuid import UUID
 
 import httpx
@@ -122,6 +123,30 @@ def test_unhandled_error_logs_once_and_preserves_response_id_and_status(
     assert record["error_type"] == "RuntimeError"
     assert record["duration_ms"] >= 0
     assert "synthetic-private-exception" not in output
+
+
+def test_uvicorn_skips_an_error_already_logged_by_request_middleware(
+    logging_settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app = create_app(logging_settings)
+
+    @app.get("/fail")
+    async def fail() -> None:
+        raise RuntimeError("synthetic-exception-secret")
+
+    with pytest.raises(RuntimeError, match="synthetic-exception-secret") as raised:
+        TestClient(app).get("/fail", headers={"X-Request-Id": "review-check-1"})
+
+    logging.getLogger("uvicorn.error").error(
+        "Exception in ASGI application\n", exc_info=raised.value
+    )
+
+    output = capsys.readouterr()
+    record = json.loads(output.out)
+    assert record["event"] == "request_failed"
+    assert record["request_id"] == "review-check-1"
+    assert record["status_code"] == 500
+    assert "synthetic-exception-secret" not in output.out + output.err
 
 
 @pytest.mark.asyncio
