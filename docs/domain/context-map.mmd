@@ -1,0 +1,31 @@
+flowchart LR
+    TRUST["Профили и доверие<br/>Supporting Domain<br/>Account, Review"]
+    CATALOG["Каталог жилья<br/>Supporting Domain<br/>RentalUnit, Listing, Complaint"]
+    DEAL["Сделка аренды<br/>Core Domain<br/>Booking, Payment, RentalAgreement"]
+    CHAT["Чат<br/>Вспомогательный модуль"]
+    NOTIF["Уведомления<br/>Вспомогательный модуль"]
+    MAP["Картографическая система<br/>Внешняя"]
+    SMTP["Почтовая система<br/>Внешняя"]
+    TRUST -->|"C/S: ID, права, рейтинг"| CATALOG
+    TRUST -->|"C/S: ID, статус аккаунта"| DEAL
+    CATALOG -->|"C/S: версия, условия, жильё"| DEAL
+    DEAL -->|"C/S: доступность, итог возврата"| CATALOG
+    DEAL -->|"C/S: завершённая аренда"| TRUST
+    CATALOG -->|"C/S: решение о блокировке"| TRUST
+    CATALOG -->|"C/S: решение по жалобе, меры R-04/05"| DEAL
+    TRUST -->|"C/S: участники и права"| CHAT
+    CATALOG -->|"C/S: ID объявления и рентье"| CHAT
+    CATALOG -->|"ACL: координаты, тайлы"| MAP
+    TRUST -->|"OHS: адресные события"| NOTIF
+    CATALOG -->|"OHS: решение модерации"| NOTIF
+    DEAL -->|"OHS: факты сделки"| NOTIF
+    CHAT -->|"OHS: MessageSent"| NOTIF
+    NOTIF -->|"ACL: письмо, статус доставки"| SMTP
+    classDef core fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+    classDef support fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef helper fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+    classDef external fill:#e5e7eb,stroke:#6b7280,color:#111827
+    class DEAL core
+    class TRUST,CATALOG support
+    class CHAT,NOTIF helper
+    class MAP,SMTP external
