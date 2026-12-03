@@ -20,7 +20,7 @@ Rental App — платформа аренды жилья между частн�
 
 ## Как внести изменение
 
-1. Создайте ветку от `main`: `git switch -c feat/<короткое-описание>` (для документов — `docs/`).
+1. Создайте ветку от `main`: `git switch -c feat/lr-03-service-health` (для документов — `docs/`).
 2. Внесите изменения, закоммитьте по [соглашению о коммитах](CONTRIBUTING.md).
 3. Отправьте ветку и откройте запрос на слияние.
 4. Дождитесь зелёного конвейера и ревью второго участника.
@@ -39,6 +39,8 @@ Rental App — платформа аренды жилья между частн�
 | [docs/process.md](docs/process.md) | Процесс команды, DoR, DoD и ИИ |
 | [docs/domain/event-storming.md](docs/domain/event-storming.md) | События, политики, агрегаты, Hotspots |
 | [docs/architecture/tech-stack.md](docs/architecture/tech-stack.md) | Согласованные технологии, ограничения и открытые решения |
+| [Обзор архитектуры и ADR](docs/architecture/overview.md) | Границы системы, принятые решения и их основания |
+| [Матрица прослеживаемости](docs/traceability.md) | Связь требований с критериями, моделями и проверками |
 | [docs/architecture/c4/README.md](docs/architecture/c4/README.md) | C4: контекст, контейнеры, компоненты, код бронирования |
 | [CHANGELOG.md](CHANGELOG.md) | Журнал изменений |
 
