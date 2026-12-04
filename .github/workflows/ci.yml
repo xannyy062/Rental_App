@@ -5,7 +5,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, test/lr-03-architecture-checks]
 
 
 permissions:
@@ -111,6 +111,10 @@ jobs:
         run: uv run ruff check .
       - name: Check types
         run: uv run mypy src/
+      - name: Boundaries
+        run: uv run pytest --noconftest tests/test_architecture.py -k boundaries
+      - name: Language
+        run: uv run pytest --noconftest tests/test_architecture.py -k language
       - name: Run tests with coverage
         run: uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=70
 
