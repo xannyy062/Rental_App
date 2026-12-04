@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from rental_app.api.middleware import RequestContextMiddleware, internal_server_error
 from rental_app.api.system import router as system_router
+from rental_app.bookings.api.bookings import create_bookings_router
 from rental_app.config import Settings, get_settings
 
 logger = structlog.get_logger()
@@ -33,4 +34,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(Exception, internal_server_error)
     app.include_router(system_router)
+    if resolved_settings.environment in {"development", "test"}:
+        app.include_router(create_bookings_router(app))
     return app
