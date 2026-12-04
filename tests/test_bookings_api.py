@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from rental_app.app import create_app
 from rental_app.bookings.api import bookings
+from rental_app.bookings.domain import rules
 from rental_app.config import Settings
 
 DATABASE_URL = "postgresql://test:test@localhost:5432/test"
@@ -278,11 +279,11 @@ def test_booking_keeps_version_price_and_terms(
     assert new_response.json()["total_price"] == "9999.00"
     # There is no read endpoint for the snapshot in this baseline.
     saved, _ = client.app.state.pending_bookings
-    assert str(saved.response.id) == response.json()["id"]
-    assert saved.approved_version_id == listing.approved_version_id
-    assert saved.rate == listing.tariffs["daily"]
-    assert saved.terms == listing.terms
-    assert saved.response.total_price == Decimal(response.json()["total_price"])
+    assert str(saved.id) == response.json()["id"]
+    assert saved.listing_version_id == listing.approved_version_id
+    assert saved.rental_terms.rate.amount == listing.tariffs["daily"]
+    assert saved.rental_terms.terms == listing.terms
+    assert saved.total_price.amount == Decimal(response.json()["total_price"])
 
 
 @pytest.mark.parametrize(("same_unit", "expected"), [(True, 409), (False, 201)])
@@ -339,7 +340,7 @@ def test_missing_iana_zone_fails_without_reserving_dates(
     def missing_zone(key: str) -> None:
         raise ZoneInfoNotFoundError(key)
 
-    monkeypatch.setattr(bookings, "ZoneInfo", missing_zone)
+    monkeypatch.setattr(rules, "ZoneInfo", missing_zone)
     response = client.post("/bookings", json=payload)
     assert response.status_code == 503
     assert not client.app.state.pending_bookings
@@ -351,3 +352,14 @@ def test_bookings_are_not_registered_in_production(payload: dict[str, str]) -> N
         assert client.post("/bookings", json=payload).status_code == 404
         assert "/bookings" not in client.get("/openapi.json").json()["paths"]
         assert client.get("/health").status_code == 200
+
+
+def test_booking_calendars_are_independent_across_apps(
+    client: TestClient, payload: dict[str, str]
+) -> None:
+    other_app = create_app(Settings(database_url=DATABASE_URL, environment="test"))
+    with TestClient(other_app) as other:
+        assert client.post("/bookings", json=payload).status_code == 201
+        assert other.post("/bookings", json=payload).status_code == 201
+        assert client.post("/bookings", json=payload).status_code == 409
+        assert other.post("/bookings", json=payload).status_code == 409
