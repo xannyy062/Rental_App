@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -12,8 +13,19 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rental_app.app import create_app
-from rental_app.bookings.api import bookings
+from rental_app.bookings.adapters.demo_catalog import (
+    DEMO_LANDLORD_ID,
+    DEMO_LISTING_ID,
+    DEMO_LISTINGS,
+    DEMO_TENANT_ID,
+    DemoListing,
+    DemoListings,
+    DemoUsers,
+)
+from rental_app.bookings.adapters.in_memory import InMemoryBookingStore
+from rental_app.bookings.adapters.notifications import LoggingBookingNotifier
 from rental_app.bookings.domain import rules
+from rental_app.bookings.services.booking_service import BookingService
 from rental_app.config import Settings
 
 DATABASE_URL = "postgresql://test:test@localhost:5432/test"
@@ -22,8 +34,8 @@ DATABASE_URL = "postgresql://test:test@localhost:5432/test"
 @pytest.fixture
 def payload() -> dict[str, str]:
     return {
-        "tenant_id": str(bookings.DEMO_TENANT_ID),
-        "listing_id": str(bookings.DEMO_LISTING_ID),
+        "tenant_id": str(DEMO_TENANT_ID),
+        "listing_id": str(DEMO_LISTING_ID),
         "start_date": "2032-03-10",
         "end_date": "2032-03-12",
         "rental_type": "daily",
@@ -31,9 +43,34 @@ def payload() -> dict[str, str]:
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setattr(bookings, "now_utc", lambda: datetime(2032, 1, 1, 3, tzinfo=UTC))
-    with TestClient(create_app(Settings(database_url=DATABASE_URL, environment="test"))) as api:
+def catalog() -> dict[UUID, DemoListing]:
+    return dict(DEMO_LISTINGS)
+
+
+@pytest.fixture
+def store() -> InMemoryBookingStore:
+    return InMemoryBookingStore()
+
+
+@pytest.fixture
+def clock() -> Mock:
+    return Mock(return_value=datetime(2032, 1, 1, 3, tzinfo=UTC))
+
+
+@pytest.fixture
+def client(
+    catalog: dict[UUID, DemoListing], store: InMemoryBookingStore, clock: Mock
+) -> Iterator[TestClient]:
+    service = BookingService(
+        users=DemoUsers(),
+        listings=DemoListings(catalog),
+        store=store,
+        clock=clock,
+        new_id=uuid4,
+        notifier=LoggingBookingNotifier(),
+    )
+    settings = Settings(database_url=DATABASE_URL, environment="test")
+    with TestClient(create_app(settings, booking_service=service)) as api:
         yield api
 
 
@@ -103,7 +140,7 @@ def test_half_open_availability(
         ("end_date", "2100-01-02", 422),
         ("end_date", "2032-02-31", 422),
         ("listing_id", "00000000-0000-4000-8000-000000000999", 404),
-        ("tenant_id", str(bookings.DEMO_LANDLORD_ID), 403),
+        ("tenant_id", str(DEMO_LANDLORD_ID), 403),
         ("tenant_id", "00000000-0000-4000-8000-000000000999", 401),
         ("tenant_id", "example-private-value", 401),
         ("tenant_id", None, 401),
@@ -112,7 +149,12 @@ def test_half_open_availability(
     ],
 )
 def test_rejected_request_does_not_save_or_block_dates(
-    client: TestClient, payload: dict[str, str], field: str, value: str | None, expected: int
+    client: TestClient,
+    payload: dict[str, str],
+    store: InMemoryBookingStore,
+    field: str,
+    value: str | None,
+    expected: int,
 ) -> None:
     invalid = payload.copy()
     if value is None:
@@ -122,7 +164,7 @@ def test_rejected_request_does_not_save_or_block_dates(
     response = client.post("/bookings", json=invalid)
     assert response.status_code == expected
     assert "example-private-value" not in response.text
-    assert not client.app.state.pending_bookings
+    assert not store.snapshot()
     assert client.post("/bookings", json=payload).status_code == 201
 
 
@@ -130,32 +172,24 @@ def test_rejected_request_does_not_save_or_block_dates(
 def test_listing_requires_publication_and_approved_version(
     client: TestClient,
     payload: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    catalog: dict[UUID, DemoListing],
     published: bool,
     approved: bool,
 ) -> None:
-    listing = bookings.DEMO_LISTINGS[bookings.DEMO_LISTING_ID]
-    monkeypatch.setitem(
-        bookings.DEMO_LISTINGS,
-        bookings.DEMO_LISTING_ID,
-        replace(
-            listing,
-            published=published,
-            approved_version_id=listing.approved_version_id if approved else None,
-        ),
+    listing = catalog[DEMO_LISTING_ID]
+    catalog[DEMO_LISTING_ID] = replace(
+        listing,
+        published=published,
+        approved_version_id=listing.approved_version_id if approved else None,
     )
     assert client.post("/bookings", json=payload).status_code == 404
 
 
 def test_unsupported_listing_tariff(
-    client: TestClient, payload: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    client: TestClient, payload: dict[str, str], catalog: dict[UUID, DemoListing]
 ) -> None:
-    listing = bookings.DEMO_LISTINGS[bookings.DEMO_LISTING_ID]
-    monkeypatch.setitem(
-        bookings.DEMO_LISTINGS,
-        bookings.DEMO_LISTING_ID,
-        replace(listing, tariffs={"monthly": Decimal(30000)}),
-    )
+    listing = catalog[DEMO_LISTING_ID]
+    catalog[DEMO_LISTING_ID] = replace(listing, tariffs={"monthly": Decimal(30000)})
     assert client.post("/bookings", json=payload).status_code == 422
 
 
@@ -171,23 +205,19 @@ def test_unsupported_listing_tariff(
 def test_checkin_boundary(
     client: TestClient,
     payload: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    store: InMemoryBookingStore,
+    clock: Mock,
     before_checkin: timedelta,
     status: int,
 ) -> None:
-    monkeypatch.setattr(
-        bookings, "now_utc", lambda: datetime(2032, 3, 10, 8, tzinfo=UTC) - before_checkin
-    )
+    clock.return_value = datetime(2032, 3, 10, 8, tzinfo=UTC) - before_checkin
     response = client.post("/bookings", json=payload)
     assert response.status_code == status
     if status == 201:
         assert response.json()["deadline_at"] == "2032-03-10T14:00:00+06:00"
-        assert (
-            client.app.state.pending_bookings[0].checkout_at.isoformat()
-            == "2032-03-12T12:00:00+06:00"
-        )
+        assert store.snapshot()[0].checkout_at.isoformat() == "2032-03-12T12:00:00+06:00"
     else:
-        assert not client.app.state.pending_bookings
+        assert not store.snapshot()
 
 
 @pytest.mark.parametrize(
@@ -229,17 +259,13 @@ def test_monthly_price(
 def test_monthly_rounding(
     client: TestClient,
     payload: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    catalog: dict[UUID, DemoListing],
     rate: str,
     start: str,
     end: str,
 ) -> None:
-    listing = bookings.DEMO_LISTINGS[bookings.DEMO_LISTING_ID]
-    monkeypatch.setitem(
-        bookings.DEMO_LISTINGS,
-        bookings.DEMO_LISTING_ID,
-        replace(listing, tariffs={"monthly": Decimal(rate)}),
-    )
+    listing = catalog[DEMO_LISTING_ID]
+    catalog[DEMO_LISTING_ID] = replace(listing, tariffs={"monthly": Decimal(rate)})
     response = client.post(
         "/bookings",
         json=payload
@@ -256,20 +282,17 @@ def test_monthly_rounding(
 def test_booking_keeps_version_price_and_terms(
     client: TestClient,
     payload: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    catalog: dict[UUID, DemoListing],
+    store: InMemoryBookingStore,
 ) -> None:
-    listing = bookings.DEMO_LISTINGS[bookings.DEMO_LISTING_ID]
+    listing = catalog[DEMO_LISTING_ID]
     response = client.post("/bookings", json=payload)
     assert response.status_code == 201
-    monkeypatch.setitem(
-        bookings.DEMO_LISTINGS,
-        bookings.DEMO_LISTING_ID,
-        replace(
-            listing,
-            approved_version_id=uuid4(),
-            tariffs={"daily": Decimal("9999.00")},
-            terms="New terms",
-        ),
+    catalog[DEMO_LISTING_ID] = replace(
+        listing,
+        approved_version_id=uuid4(),
+        tariffs={"daily": Decimal("9999.00")},
+        terms="New terms",
     )
     assert client.post("/bookings", json=payload).status_code == 409
     new_response = client.post(
@@ -278,7 +301,7 @@ def test_booking_keeps_version_price_and_terms(
     assert new_response.status_code == 201
     assert new_response.json()["total_price"] == "9999.00"
     # There is no read endpoint for the snapshot in this baseline.
-    saved, _ = client.app.state.pending_bookings
+    saved, _ = store.snapshot()
     assert str(saved.id) == response.json()["id"]
     assert saved.listing_version_id == listing.approved_version_id
     assert saved.rental_terms.rate.amount == listing.tariffs["daily"]
@@ -290,20 +313,16 @@ def test_booking_keeps_version_price_and_terms(
 def test_calendar_is_keyed_by_availability_unit(
     client: TestClient,
     payload: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    catalog: dict[UUID, DemoListing],
     same_unit: bool,
     expected: int,
 ) -> None:
-    listing = bookings.DEMO_LISTINGS[bookings.DEMO_LISTING_ID]
+    listing = catalog[DEMO_LISTING_ID]
     another_listing_id = UUID("00000000-0000-4000-8000-000000000102")
     other_unit_id = UUID("00000000-0000-4000-8000-000000000202")
-    monkeypatch.setitem(
-        bookings.DEMO_LISTINGS,
-        another_listing_id,
-        replace(
-            listing,
-            availability_unit_id=listing.availability_unit_id if same_unit else other_unit_id,
-        ),
+    catalog[another_listing_id] = replace(
+        listing,
+        availability_unit_id=listing.availability_unit_id if same_unit else other_unit_id,
     )
     assert client.post("/bookings", json=payload).status_code == 201
     response = client.post("/bookings", json=payload | {"listing_id": str(another_listing_id)})
@@ -311,7 +330,7 @@ def test_calendar_is_keyed_by_availability_unit(
 
 
 def test_concurrent_requests_leave_only_one_pending_booking(
-    client: TestClient, payload: dict[str, str]
+    client: TestClient, payload: dict[str, str], store: InMemoryBookingStore
 ) -> None:
     workers = 8
     gate = Barrier(workers)
@@ -329,12 +348,13 @@ def test_concurrent_requests_leave_only_one_pending_booking(
     with ThreadPoolExecutor(max_workers=workers) as pool:
         codes = list(pool.map(book, range(workers)))
     assert sorted(codes) == [201] + [409] * (workers - 1)
-    assert len(client.app.state.pending_bookings) == 1
+    assert len(store.snapshot()) == 1
 
 
 def test_missing_iana_zone_fails_without_reserving_dates(
     client: TestClient,
     payload: dict[str, str],
+    store: InMemoryBookingStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def missing_zone(key: str) -> None:
@@ -343,7 +363,7 @@ def test_missing_iana_zone_fails_without_reserving_dates(
     monkeypatch.setattr(rules, "ZoneInfo", missing_zone)
     response = client.post("/bookings", json=payload)
     assert response.status_code == 503
-    assert not client.app.state.pending_bookings
+    assert not store.snapshot()
 
 
 def test_bookings_are_not_registered_in_production(payload: dict[str, str]) -> None:
@@ -354,11 +374,14 @@ def test_bookings_are_not_registered_in_production(payload: dict[str, str]) -> N
         assert client.get("/health").status_code == 200
 
 
-def test_booking_calendars_are_independent_across_apps(
-    client: TestClient, payload: dict[str, str]
-) -> None:
-    other_app = create_app(Settings(database_url=DATABASE_URL, environment="test"))
-    with TestClient(other_app) as other:
+def test_booking_calendars_are_independent_across_apps(payload: dict[str, str]) -> None:
+    start = datetime.now(UTC).date() + timedelta(days=3)
+    payload |= {
+        "start_date": start.isoformat(),
+        "end_date": (start + timedelta(days=2)).isoformat(),
+    }
+    settings = Settings(database_url=DATABASE_URL, environment="test")
+    with TestClient(create_app(settings)) as client, TestClient(create_app(settings)) as other:
         assert client.post("/bookings", json=payload).status_code == 201
         assert other.post("/bookings", json=payload).status_code == 201
         assert client.post("/bookings", json=payload).status_code == 409
