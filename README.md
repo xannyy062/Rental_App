@@ -46,15 +46,28 @@ curl.exe -i http://localhost:8080/version
 `/version` возвращает версию и среду из настроек приложения.
 Со значениями из `.env.example` ответ будет `{"version":"0.0.0-dev","environment":"development"}`.
 
-Проверки backend:
+## Проверки в CI
+
+При открытии или обновлении PR в `main` и при push в `main` [workflow CI](.github/workflows/ci.yml)
+запускает три независимых задания: проверку документации, `Backend checks` и `Docker image builds`.
+
+Для локального прогона `Backend checks` выполните из корня репозитория:
 
 ```bash
 uv lock --check
+uv sync --locked
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy src/
 uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=70
 ```
+
+Минимальное покрытие строк в `src/` — 70%. Mypy запускается до тестов.
+
+Задание `Docker image builds` проверяет Compose через `docker compose config --quiet`,
+собирает `rental-app:ci` с версией из SHA запуска и запускает один временный контейнер API.
+Оно ожидает HTTP 200 и проверяет JSON обоих маршрутов: `/health` и `/version`.
+При сбое задание выводит журнал контейнера, а очистка выполняется при любом результате.
 
 ## Запуск в Docker Compose
 
