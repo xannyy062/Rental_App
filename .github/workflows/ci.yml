@@ -113,3 +113,72 @@ jobs:
         run: uv run mypy src/
       - name: Run tests with coverage
         run: uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=70
+
+  image:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    env:
+      APP_VERSION: ${{ github.sha }}
+      CONTAINER_NAME: rental-app-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+      - name: Build Docker image
+        run: docker build --tag rental-app:ci --build-arg "APP_VERSION=$APP_VERSION" .
+      - name: Start smoke test container
+        run: |
+          docker run --detach --name "$CONTAINER_NAME" --publish 127.0.0.1::8080 \
+            --env DATABASE_URL=postgresql://demo:demo@localhost:5432/rental_app \
+            --env ENVIRONMENT=test rental-app:ci
+      - name: Verify health and version
+        shell: bash
+        run: |
+          address=$(docker port "$CONTAINER_NAME" 8080/tcp)
+          base_url="http://$address"
+          health_body="$RUNNER_TEMP/rental-health.json"
+          version_body="$RUNNER_TEMP/rental-version.json"
+          ready=false
+
+          for attempt in {1..15}; do
+            if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER_NAME")" != true ]; then
+              echo "::error::Smoke test container is not running"
+              exit 1
+            fi
+            if status=$(curl --silent --connect-timeout 1 --max-time 2 \
+                --output "$health_body" --write-out '%{http_code}' "$base_url/health") \
+                && [ "$status" = 200 ]; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" != true ]; then
+            echo "::error::Timed out waiting for HTTP 200 from /health"
+            exit 1
+          fi
+          jq -e '. == {"status":"ok"}' "$health_body"
+
+          status=$(curl --silent --show-error --connect-timeout 1 --max-time 2 \
+            --output "$version_body" --write-out '%{http_code}' "$base_url/version")
+          test "$status" = 200
+          jq -e --arg version "$APP_VERSION" \
+            '. == {"version": $version, "environment": "test"}' "$version_body"
+          test "$(docker inspect --format '{{.State.Running}}' "$CONTAINER_NAME")" = true
+      - name: Print container diagnostics
+        if: ${{ failure() }}
+        run: |
+          container_id=$(docker ps --all --quiet --filter "name=^/${CONTAINER_NAME}$")
+          if [ -n "$container_id" ]; then
+            docker logs "$container_id"
+          fi
+      - name: Remove smoke test container
+        if: ${{ always() }}
+        run: |
+          container_id=$(docker ps --all --quiet --filter "name=^/${CONTAINER_NAME}$")
+          if [ -n "$container_id" ]; then
+            docker rm --force "$container_id"
+          fi
