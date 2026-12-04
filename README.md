@@ -46,6 +46,41 @@ curl.exe -i http://localhost:8080/version
 `/version` возвращает версию и среду из настроек приложения.
 Со значениями из `.env.example` ответ будет `{"version":"0.0.0-dev","environment":"development"}`.
 
+## Учебное бронирование
+
+Запустите backend по инструкции выше с `ENVIRONMENT=development` или `ENVIRONMENT=test`.
+`POST /bookings` использует синтетический каталог и хранит заявки в памяти одного экземпляра приложения.
+Поле `tenant_id` имитирует идентификацию. В `production` маршрут отсутствует.
+Допустимые тарифы примера — `daily` и `monthly`.
+
+Проверьте наличие зоны IANA перед запуском. Если Windows не находит её,
+укажите `PYTHONTZPATH` с абсолютным путём к каталогу установленной базы
+с файлом `Asia/Omsk` и повторите команду. При отсутствии зоны маршрут отвечает HTTP 503.
+
+```powershell
+uv run python -c "from zoneinfo import ZoneInfo; print(ZoneInfo('Asia/Omsk'))"
+```
+
+В другом окне PowerShell выполните два одинаковых запроса к запущенному серверу.
+
+```powershell
+$start = (Get-Date).AddDays(3)
+$payload = @{
+    tenant_id = '00000000-0000-4000-8000-000000000001'
+    listing_id = '00000000-0000-4000-8000-000000000101'
+    start_date = $start.ToString('yyyy-MM-dd')
+    end_date = $start.AddDays(2).ToString('yyyy-MM-dd')
+    rental_type = 'daily'
+} | ConvertTo-Json -Compress
+$payload | curl.exe -i -H 'Content-Type: application/json' --data-binary '@-' http://localhost:8080/bookings
+$payload | curl.exe -i -H 'Content-Type: application/json' --data-binary '@-' http://localhost:8080/bookings
+```
+
+Первый ответ — HTTP 201 с `PENDING`, ценой `"5001.00"` RUB и дедлайном в часовом поясе Омска.
+Второй — HTTP 409, поскольку первый запрос уже занял период.
+В журнале успешного запроса появится `booking_notification_simulated`.
+[Исходные показатели и методика измерения](docs/refactoring-notes.md).
+
 ## Проверки в CI
 
 При открытии или обновлении PR в `main` и при push в `main` [workflow CI](.github/workflows/ci.yml)
