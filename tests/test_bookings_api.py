@@ -352,3 +352,14 @@ def test_bookings_are_not_registered_in_production(payload: dict[str, str]) -> N
         assert client.post("/bookings", json=payload).status_code == 404
         assert "/bookings" not in client.get("/openapi.json").json()["paths"]
         assert client.get("/health").status_code == 200
+
+
+def test_booking_calendars_are_independent_across_apps(
+    client: TestClient, payload: dict[str, str]
+) -> None:
+    other_app = create_app(Settings(database_url=DATABASE_URL, environment="test"))
+    with TestClient(other_app) as other:
+        assert client.post("/bookings", json=payload).status_code == 201
+        assert other.post("/bookings", json=payload).status_code == 201
+        assert client.post("/bookings", json=payload).status_code == 409
+        assert other.post("/bookings", json=payload).status_code == 409
