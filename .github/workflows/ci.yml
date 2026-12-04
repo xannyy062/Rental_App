@@ -8,6 +8,9 @@ on:
     branches: [main]
 
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     name: Проверка документации
@@ -82,3 +85,31 @@ jobs:
         uses: DavidAnson/markdownlint-cli2-action@v16
         with:
           globs: '**/*.md'
+
+  backend:
+    name: Backend checks
+    runs-on: ubuntu-latest
+    env:
+      UV_LOCKED: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Check lockfile
+        run: uv lock --check
+      - name: Install pinned Python and dependencies
+        run: uv sync --locked
+      - name: Check formatting
+        run: uv run ruff format --check .
+      - name: Lint Python
+        run: uv run ruff check .
+      - name: Check types
+        run: uv run mypy src/
+      - name: Run tests with coverage
+        run: uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=70
