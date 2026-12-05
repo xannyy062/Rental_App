@@ -80,6 +80,7 @@ $payload | curl.exe -i -H 'Content-Type: application/json' --data-binary '@-' ht
 Второй — HTTP 409, поскольку первый запрос уже занял период.
 В журнале успешного запроса появится `booking_notification_simulated`.
 [Исходные показатели и методика измерения](docs/refactoring-notes.md).
+[Итоговый отчёт ЛР 3Б](docs/refactoring-notes.md#итоговый-отчёт-lr03-12).
 
 ## Проверки в CI
 
