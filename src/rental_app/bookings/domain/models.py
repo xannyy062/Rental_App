@@ -4,7 +4,8 @@ from typing import Literal
 from uuid import UUID
 
 from .errors import BookingError
-from .rules import calculate_price, require_distinct_parties, response_deadline, stay_times
+from .pricing import calculate_price
+from .rules import require_distinct_parties, response_deadline, stay_times
 from .values import BookingStatus, DateRange, Money, RentalType
 
 
