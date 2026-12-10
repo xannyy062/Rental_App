@@ -13,6 +13,8 @@ tags:
     description: Заявки на проживание
   - name: accounts
     description: Аккаунты и сессии
+  - name: catalog
+    description: Публичный каталог и модерация
 paths:
   /v1/bookings:
     post:
@@ -346,6 +348,266 @@ paths:
         '403': {description: Источник cookie-запроса не разрешён., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings:
+    get:
+      operationId: findListings
+      summary: Найти публичные объявления
+      description: >
+        Фильтры цен применяются к одному тарифу, даты к единому календарю жилья.
+        Не возвращаются скрытые объявления, номера квартир и данные владельцев.
+      tags: [catalog]
+      security: []
+      parameters:
+        - name: district
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 100}
+          example: Центральный
+        - name: rooms
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100}
+          example: 2
+        - name: rental_type
+          in: query
+          schema: {type: string, enum: [daily, monthly]}
+          example: daily
+        - name: min_rate
+          in: query
+          schema: {$ref: '#/components/schemas/MoneyString'}
+          example: '1000.00'
+        - name: max_rate
+          in: query
+          schema: {$ref: '#/components/schemas/MoneyString'}
+          example: '4000.00'
+        - &catalogStart
+          name: start_date
+          in: query
+          schema: {type: string, format: date}
+          example: '2032-01-10'
+        - &catalogEnd
+          name: end_date
+          in: query
+          schema: {type: string, format: date}
+          example: '2032-01-15'
+        - &catalogLimit
+          name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+          example: 20
+        - &catalogCursor
+          name: cursor
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 256}
+          example: AJlrP93lEwT_kG7s
+      responses:
+        '200':
+          description: Страница публичных объявлений; список может быть пустым.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/PublicListing'}
+                  next_cursor: {type: [string, 'null']}
+              example: {items: [], next_cursor: null}
+        '422': {description: Невалидный фильтр или курсор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}:
+    get:
+      operationId: getPublicListing
+      summary: Получить открытые сведения об объявлении
+      tags: [catalog]
+      security: []
+      parameters:
+        - &catalogId
+          name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000101
+      responses:
+        '200':
+          description: Карточка без закрытых полей.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicListing'}
+              example:
+                id: 00000000-0000-4000-8000-000000000101
+                address: Демонстрационная улица 1
+                district: Центральный
+                rooms: 2
+                description: Учебное объявление
+                rules: Тихий час после 22:00
+                latitude: null
+                longitude: null
+                tariffs: [{type: daily, rate: '2500.50', currency: RUB}]
+        '404': {description: Объявление недоступно., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/availability:
+    get:
+      operationId: getListingAvailability
+      summary: Получить свободные периоды объявления
+      description: Диапазон дат по Омску не превышает 366 дней.
+      tags: [catalog]
+      security: []
+      parameters:
+        - *catalogId
+        - <<: *catalogStart
+          required: true
+        - <<: *catalogEnd
+          required: true
+      responses:
+        '200':
+          description: Свободные полуинтервалы в выбранном диапазоне без данных о бронях.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [periods]
+                properties:
+                  periods:
+                    type: array
+                    items: {$ref: '#/components/schemas/AvailabilityPeriod'}
+              example:
+                periods: [{start_date: '2032-01-10', end_date: '2032-01-15'}]
+        '404': {description: Объявление недоступно., content: *problemContent}
+        '422': {description: Невалидный идентификатор или даты., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/moderation/listing-versions:
+    get:
+      operationId: listModerationQueue
+      summary: Получить очередь версий для проверки
+      tags: [catalog]
+      parameters: [*catalogLimit, *catalogCursor]
+      responses:
+        '200':
+          description: Версии на рассмотрении; только для действующего модератора.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/ModerationCandidate'}
+                  next_cursor: {type: [string, 'null']}
+              example: {items: [], next_cursor: null}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Недостаточно прав модератора., content: *problemContent}
+        '422': {description: Невалидный курсор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/versions/{version_id}/moderation-decisions:
+    post:
+      operationId: decideListingModeration
+      summary: Принять решение по версии объявления
+      tags: [catalog]
+      parameters:
+        - *catalogId
+        - name: version_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000301
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [outcome]
+              properties:
+                outcome: {type: string, enum: [APPROVED, REJECTED, CHANGES_REQUESTED]}
+                reason: {type: string, maxLength: 1000}
+              oneOf:
+                - properties:
+                    outcome: {const: APPROVED}
+                - required: [reason]
+                  properties:
+                    outcome: {enum: [REJECTED, CHANGES_REQUESTED]}
+                    reason: {type: string, pattern: '\S'}
+            example: {outcome: CHANGES_REQUESTED, reason: Необходимо уточнить условия}
+      responses:
+        '201':
+          description: Решение сохранено.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/listings/00000000-0000-4000-8000-000000000101/versions/00000000-0000-4000-8000-000000000301/moderation-decisions/00000000-0000-4000-8000-000000000801
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, outcome, created_at]
+                properties:
+                  id: {$ref: '#/components/schemas/UUID'}
+                  outcome: {type: string, enum: [APPROVED, REJECTED, CHANGES_REQUESTED]}
+                  created_at: {type: string, format: date-time}
+              example:
+                id: 00000000-0000-4000-8000-000000000801
+                outcome: CHANGES_REQUESTED
+                created_at: '2032-01-08T15:00:00+06:00'
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Недостаточно прав модератора., content: *problemContent}
+        '404': {description: Версия не найдена у этого объявления., content: *problemContent}
+        '409': {description: Версия устарела либо уже рассмотрена., content: *problemContent}
+        '422': {description: Невалидные поля или не указана обязательная причина., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/versions/{version_id}/moderation-decisions/{decision_id}:
+    get:
+      operationId: readListingModerationDecision
+      summary: Получить решение по версии по адресу из Location
+      tags: [catalog]
+      parameters:
+        - *catalogId
+        - name: version_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000301
+        - name: decision_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000801
+      responses:
+        '200':
+          description: Решение доступно владельцу объявления и действующему модератору.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, outcome, reason, created_at]
+                properties:
+                  id: {$ref: '#/components/schemas/UUID'}
+                  outcome: {type: string, enum: [APPROVED, REJECTED, CHANGES_REQUESTED]}
+                  reason: {type: [string, 'null']}
+                  created_at: {type: string, format: date-time}
+              example:
+                id: 00000000-0000-4000-8000-000000000801
+                outcome: CHANGES_REQUESTED
+                reason: Необходимо уточнить условия
+                created_at: '2032-01-08T15:00:00+06:00'
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Решение отсутствует или ресурс чужой., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
 components:
   securitySchemes:
     accessToken:
@@ -430,6 +692,50 @@ components:
         access_token: {type: string}
         token_type: {type: string, const: Bearer}
         expires_in: {type: integer, const: 900}
+    MoneyString:
+      type: string
+      pattern: '^[0-9]{1,12}\.[0-9]{2}$'
+    PublicListing:
+      type: object
+      additionalProperties: false
+      required: [id, address, district, rooms, description, rules, latitude, longitude, tariffs]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        address: {type: string}
+        district: {type: string}
+        rooms: {type: integer, minimum: 1}
+        description: {type: string}
+        rules: {type: string}
+        latitude: {type: [number, 'null']}
+        longitude: {type: [number, 'null']}
+        tariffs:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [type, rate, currency]
+            properties:
+              type: {type: string, enum: [daily, monthly]}
+              rate: {$ref: '#/components/schemas/MoneyString'}
+              currency: {type: string, const: RUB}
+    AvailabilityPeriod:
+      type: object
+      additionalProperties: false
+      required: [start_date, end_date]
+      properties:
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+    ModerationCandidate:
+      type: object
+      additionalProperties: false
+      required: [id, listing_id, district, description, possible_duplicate, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        listing_id: {$ref: '#/components/schemas/UUID'}
+        district: {type: string}
+        description: {type: string}
+        possible_duplicate: {type: boolean}
+        created_at: {type: string, format: date-time}
     Problem:
       type: object
       description: Единая ошибка RFC 9457, без секретов или внутренних деталей.
