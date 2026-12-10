@@ -18,6 +18,9 @@ CATALOG = """
     WHERE l.id = $1 AND l.visibility = 'PUBLISHED'
         AND NOT l.moderator_hidden AND NOT l.account_hidden AND owner.status = 'ACTIVE'
         AND v.moderation_status = 'APPROVED'
+        AND v.version_number = (
+            SELECT max(n.version_number) FROM listing_versions AS n WHERE n.listing_id = l.id
+        )
     ORDER BY v.version_number DESC
     LIMIT 1 FOR SHARE OF l, owner, v
 """
