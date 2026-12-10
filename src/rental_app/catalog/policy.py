@@ -28,3 +28,21 @@ class ReviewState:
             and not (self.account_hidden or self.moderator_hidden)
         )
         return "PUBLISHED" if visible else "HIDDEN"
+
+
+class VisibilityConflictError(ValueError):
+    """Moderation or a persistent ban prevents publication."""
+
+
+@dataclass(frozen=True)
+class VisibilityState:
+    status: str
+    account_hidden: bool
+    moderator_hidden: bool
+
+    def change(self, action: str) -> str:
+        if action == "hide":
+            return "HIDDEN"
+        if self.status != "APPROVED" or self.account_hidden or self.moderator_hidden:
+            raise VisibilityConflictError
+        return "PUBLISHED"
