@@ -778,6 +778,132 @@ paths:
         '422': {description: Невалидный идентификатор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/cancellation:
+    post:
+      operationId: cancelBooking
+      summary: Отозвать заявку или отменить бронирование
+      description: >
+        Съёмщик может отозвать действующую PENDING. Для CONFIRMED, PAID или SIGNED
+        нужна причина и не менее 24 часов до заезда. Просроченный этап завершается
+        по системному дедлайну раньше команды участника. Возврат только виртуальный.
+      tags: [bookings]
+      parameters: [*bookingId]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: {type: [string, 'null'], minLength: 1, maxLength: 1000}
+            example: {reason: Поездка отменена}
+      responses:
+        '201':
+          description: Отмена и освобождение дат записаны.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/bookings/00000000-0000-4000-8000-000000000501/status-changes/00000000-0000-4000-8000-000000000503
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BookingChange'}
+              example:
+                id: 00000000-0000-4000-8000-000000000503
+                old_status: PAID
+                new_status: CANCELLED
+                reason: Поездка отменена
+                created_at: '2032-01-09T15:00:00+06:00'
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Сделка недоступна участнику., content: *problemContent}
+        '409': {description: Достигнут дедлайн или отмена недопустима., content: *problemContent}
+        '422': {description: Недопустимый идентификатор или нет обязательной причины., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/payment:
+    post:
+      operationId: simulateVirtualPayment
+      summary: Зафиксировать виртуальную оплату
+      description: Только съёмщик. Требуется готовый первоначальный PDF и не истёкший срок.
+      tags: [bookings]
+      parameters: [*bookingId]
+      responses:
+        '201': &paymentOperationReply
+          description: Виртуальная квитанция; повтор не создаёт вторую операцию.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/bookings/00000000-0000-4000-8000-000000000501/payment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentOperation'}
+              example:
+                id: 00000000-0000-4000-8000-000000000504
+                operation: HOLD
+                amount: '2500.50'
+                currency: RUB
+                created_at: '2032-01-08T15:00:00+06:00'
+        '200': *paymentOperationReply
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Оплата доступна только съёмщику., content: *problemContent}
+        '404': {description: Сделка недоступна участнику., content: *problemContent}
+        '409': {description: PDF не готов либо состояние сделки не разрешает оплату., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+    get:
+      operationId: getVirtualPayment
+      summary: Прочитать состояние виртуальных расчётов по сделке
+      tags: [bookings]
+      parameters: [*bookingId]
+      responses:
+        '200':
+          description: 'Состояние удержания, выплаты и возврата для участника.'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, hold, payout, refund]
+                properties:
+                  status: {enum: [NOT_PAID, HELD, PAID_OUT, REFUNDED]}
+                  hold: &nullablePaymentOperation
+                    oneOf:
+                      - $ref: '#/components/schemas/PaymentOperation'
+                      - {type: 'null'}
+                  payout: *nullablePaymentOperation
+                  refund: *nullablePaymentOperation
+              example: {status: NOT_PAID, hold: null, payout: null, refund: null}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Сделка недоступна участнику., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/payment/operations:
+    get:
+      operationId: listVirtualPaymentOperations
+      summary: Прочитать неизменяемую историю виртуальных операций
+      tags: [bookings]
+      parameters: [*bookingId]
+      responses:
+        '200':
+          description: Квитанции и обратные записи без внутренних данных.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/PaymentOperation'}
+              example: {items: []}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Сделка недоступна участнику., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/bookings/{id}/status-changes:
     get:
       operationId: listMyBookingChanges
@@ -898,6 +1024,97 @@ paths:
         '422': {description: Невалидный идентификатор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/contract/pdf:
+    get:
+      operationId: downloadPrivateContractPdf
+      summary: Скачать учебный договор по подтверждённой сделке
+      description: >
+        Участник подтверждённой сделки может скачать файл выбранного вида.
+        До готовности выбранного файла возвращается конфликт. Ответ не кэшируется.
+      tags: [bookings]
+      parameters:
+        - &pdfBookingId
+          name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000650
+        - name: kind
+          in: query
+          required: true
+          schema: &pdfKind {type: string, enum: [INITIAL, FINAL]}
+          example: INITIAL
+      responses:
+        '200':
+          description: Файл договора только для участника сделки.
+          headers:
+            Cache-Control:
+              schema: {const: no-store}
+              example: no-store
+            Content-Disposition:
+              schema: {type: string}
+              example: attachment; filename="rental-contract-initial.pdf"
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+              example: PDF document
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Договор недоступен участнику., content: *problemContent}
+        '409': {description: Выбранный вид PDF ещё не готов., content: *problemContent}
+        '422': {description: Некорректный идентификатор или вид PDF., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/contract/pdf-generations:
+    post:
+      operationId: retryContractPdfGeneration
+      summary: Повторно поставить неудачную генерацию PDF в очередь
+      description: >
+        Повтор разрешён для FAILED. Первоначальный документ требует
+        активного срока оплаты; итоговый — записи подписей. Возвращает
+        тот же идентификатор задания и не продлевает срок оплаты.
+      tags: [bookings]
+      parameters:
+        - *pdfBookingId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind]
+              properties:
+                kind: *pdfKind
+            example: {kind: INITIAL}
+      responses:
+        '202':
+          description: Существующее задание поставлено в очередь.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/bookings/00000000-0000-4000-8000-000000000650/contract
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, kind, status]
+                properties:
+                  id: {$ref: '#/components/schemas/UUID'}
+                  kind: *pdfKind
+                  status: {const: GENERATING}
+              example:
+                id: 00000000-0000-4000-8000-000000000650
+                kind: INITIAL
+                status: GENERATING
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Договор недоступен участнику., content: *problemContent}
+        '409': {description: Повтор этого задания сейчас недоступен., content: *problemContent}
+        '422': {description: Некорректный идентификатор или вид PDF., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+
   /v1/amenities:
     get:
       operationId: listAmenities
@@ -1298,11 +1515,22 @@ components:
           type: array
           items: {$ref: '#/components/schemas/UUID'}
         created_at: {type: string, format: date-time}
+    PaymentOperation:
+      type: object
+      additionalProperties: false
+      required: [id, operation, amount, currency, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        operation: {enum: [HOLD, REFUND, PAYOUT, COMMISSION, REVERSE_PAYOUT, REVERSE_COMMISSION]}
+        amount: {$ref: '#/components/schemas/MoneyString'}
+        currency: {const: RUB}
+        created_at: {type: string, format: date-time}
     BookingChange:
       type: object
       additionalProperties: false
       required: [id, old_status, new_status, created_at]
       properties:
+        reason: {type: [string, 'null'], maxLength: 1000}
         id: {$ref: '#/components/schemas/UUID'}
         old_status:
           anyOf:
