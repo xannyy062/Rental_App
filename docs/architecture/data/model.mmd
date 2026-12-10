@@ -323,6 +323,7 @@ erDiagram
         string request_digest
         int response_status
         uuid resource_id
+        jsonb response_body "safe replay projection"
         timestamptz expires_at
         timestamptz created_at
     }

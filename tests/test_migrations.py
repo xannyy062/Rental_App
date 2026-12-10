@@ -11,6 +11,7 @@ from alembic.config import Config
 from sqlalchemy.engine import make_url
 
 ROOT = Path(__file__).resolve().parents[1]
+DISABLED_HASH = "$argon2id$v=19$m=32768,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$" + "A" * 43
 TABLES = {
     "accounts",
     "rental_units",
@@ -20,6 +21,8 @@ TABLES = {
     "available_periods",
     "bookings",
     "blocked_periods",
+    "refresh_sessions",
+    "idempotency_keys",
 }
 
 
@@ -99,10 +102,11 @@ async def insert_account(connection: asyncpg.Connection) -> UUID:
     await connection.execute(
         """
         INSERT INTO accounts (id, email, phone, display_name, password_hash, status)
-        VALUES ($1, $2, 'demo', 'Demo account', 'demo', 'ACTIVE')
+        VALUES ($1, $2, 'demo', 'Demo account', $3, 'ACTIVE')
         """,
         account_id,
         f"{account_id}@example.test",
+        DISABLED_HASH,
     )
     return account_id
 
