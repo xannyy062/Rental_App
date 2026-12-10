@@ -33,6 +33,7 @@ TABLES = {
     "photo_uploads",
     "listing_photos",
     "listing_amenities",
+    "payment_operations",
 }
 
 
