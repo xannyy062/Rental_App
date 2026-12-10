@@ -25,6 +25,9 @@ TABLES = {
     "idempotency_keys",
     "moderation_decisions",
     "booking_status_changes",
+    "rental_agreements",
+    "contract_versions",
+    "pdf_generations",
 }
 
 

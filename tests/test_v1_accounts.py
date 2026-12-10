@@ -539,15 +539,15 @@ def test_rejection_commits_expiration_or_releases_dates_with_known_history(
     unrelated = login(stranger_email)
     owner = login("landlord@example.net")
 
-    def book(key: str) -> str:
+    def book(key: str, start: str = "2032-01-10", end: str = "2032-01-13") -> str:
         created = client.post(
             "/v1/bookings",
             headers={**tenant, "Idempotency-Key": key},
             json={
                 "listing_id": listing_id,
                 "rental_type": "daily",
-                "start_date": "2032-01-10",
-                "end_date": "2032-01-13",
+                "start_date": start,
+                "end_date": end,
             },
         )
         assert created.status_code == 201, created.text
@@ -577,4 +577,60 @@ def test_rejection_commits_expiration_or_releases_dates_with_known_history(
     assert client.get(expired, headers=tenant).json()["status"] == "EXPIRED"
     history = client.get(expired + "/status-changes", headers=tenant).json()
     assert [entry["new_status"] for entry in history["items"]] == ["PENDING", "EXPIRED"]
-    assert book("after-expiration") != expired
+    third = book("after-expiration")
+    assert third != expired
+    assert client.get(third + "/contract", headers=tenant).status_code == 404
+    assert client.post(third + "/confirmation", headers=unrelated).status_code == 404
+    assert client.post(third + "/confirmation", headers=tenant).status_code == 403
+    confirmed = client.post(third + "/confirmation", headers=owner)
+    assert confirmed.status_code == 201, confirmed.text
+    assert confirmed.json()["new_status"] == "CONFIRMED"
+    assert client.get(third, headers=tenant).json()["private_address"].endswith("apt 1")
+    contract = client.get(third + "/contract", headers=tenant)
+    assert contract.status_code == 200 and contract.json()["initial"] == {
+        "status": "GENERATING",
+        "attempts": 0,
+    }
+    assert contract.json()["final"] is None
+    assert "private_address" not in contract.json()
+    assert client.get(third + "/contract", headers=unrelated).status_code == 404
+    assert client.post(third + "/confirmation", headers=owner).status_code == 409
+
+    async def verify_job(identifier: str) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            assert await connection.fetchval(
+                """
+                SELECT deadline_at = least(confirmed_at + interval '24 hours', checkin_at)
+                FROM bookings WHERE id = $1::uuid
+                """,
+                identifier,
+            )
+            assert await connection.fetchval(
+                "SELECT active FROM blocked_periods WHERE booking_id = $1::uuid", identifier
+            )
+            saved = await connection.fetchrow(
+                """
+                SELECT p.status, p.attempt_count, v.content_digest,
+                    v.snapshot->>'private_address' AS private_address
+                FROM rental_agreements a JOIN contract_versions v ON v.contract_id = a.id
+                    JOIN pdf_generations p ON p.contract_version_id = v.id
+                WHERE a.booking_id = $1::uuid
+                """,
+                identifier,
+            )
+            assert saved is not None
+            assert saved["status"] == "GENERATING" and saved["attempt_count"] == 0
+            assert saved["private_address"].endswith("apt 1") and len(saved["content_digest"]) == 64
+        finally:
+            await connection.close()
+
+    asyncio.run(verify_job(third.rsplit("/", 1)[1]))
+    fourth = book("with-failed-job", "2032-01-13", "2032-01-15")
+    # Inject a disposable test-only write failure and check the whole transition rolls back.
+    asyncio.run(execute("ALTER TABLE pdf_generations ADD CHECK (false) NOT VALID"))
+    assert client.post(fourth + "/confirmation", headers=owner).status_code == 503
+    assert client.get(fourth, headers=tenant).json()["status"] == "PENDING"
+    assert client.get(fourth + "/contract", headers=tenant).status_code == 404
+    events = client.get(fourth + "/status-changes", headers=tenant).json()["items"]
+    assert [entry["new_status"] for entry in events] == ["PENDING"]
