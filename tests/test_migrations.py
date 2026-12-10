@@ -1,0 +1,300 @@
+import asyncio
+import os
+from datetime import date
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import asyncpg
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy.engine import make_url
+
+ROOT = Path(__file__).resolve().parents[1]
+TABLES = {
+    "accounts",
+    "rental_units",
+    "listings",
+    "listing_versions",
+    "rental_tariffs",
+    "available_periods",
+    "bookings",
+    "blocked_periods",
+}
+
+
+async def schema_state(dsn: str) -> tuple[set[str], bool]:
+    connection = await asyncpg.connect(dsn)
+    try:
+        tables = await connection.fetch(
+            """
+            SELECT relname FROM pg_class
+            WHERE relnamespace = 'public'::regnamespace
+                AND relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+            """
+        )
+        constraint = await connection.fetchval(
+            """
+            SELECT EXISTS (
+                SELECT FROM pg_constraint
+                WHERE conname = 'blocked_periods_no_overlap'
+                    AND contype = 'x'
+                    AND conrelid = to_regclass('public.blocked_periods')
+            )
+            """
+        )
+        return {row["relname"] for row in tables}, bool(constraint)
+    finally:
+        await connection.close()
+
+
+@pytest.fixture
+def migration_database(monkeypatch: pytest.MonkeyPatch) -> tuple[str, Config]:
+    dsn = os.getenv("MIGRATIONS_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Set MIGRATIONS_TEST_DATABASE_URL to use a disposable PostgreSQL database")
+
+    target = make_url(dsn)
+    if target.drivername != "postgresql" or target.database != "rental_migrations_test":
+        pytest.fail(
+            "The migration test requires a disposable database named rental_migrations_test"
+        )
+
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    config = Config(str(ROOT / "alembic.ini"))
+    asyncio.run(check_test_database(dsn))
+    return dsn, config
+
+
+async def check_test_database(dsn: str) -> None:
+    connection = await asyncpg.connect(dsn)
+    try:
+        version = int(await connection.fetchval("SHOW server_version_num"))
+        assert version // 10000 == 17, "The migration test requires PostgreSQL 17"
+        assert await connection.fetchval("SELECT current_schema()") == "public"
+    finally:
+        await connection.close()
+
+    tables, has_constraint = await schema_state(dsn)
+    assert tables <= {"alembic_version"} and not has_constraint, "Test database must start empty"
+
+
+def test_initial_schema_is_reversible(migration_database: tuple[str, Config]) -> None:
+    dsn, config = migration_database
+    empty_tables = {"alembic_version"}
+
+    for _ in range(3):
+        command.upgrade(config, "head")
+        assert asyncio.run(schema_state(dsn)) == (TABLES | empty_tables, True)
+        command.downgrade(config, "base")
+        assert asyncio.run(schema_state(dsn)) == (empty_tables, False)
+        command.upgrade(config, "head")
+        assert asyncio.run(schema_state(dsn)) == (TABLES | empty_tables, True)
+        command.downgrade(config, "base")
+        assert asyncio.run(schema_state(dsn)) == (empty_tables, False)
+
+
+async def insert_account(connection: asyncpg.Connection) -> UUID:
+    account_id = uuid4()
+    await connection.execute(
+        """
+        INSERT INTO accounts (id, email, phone, display_name, password_hash, status)
+        VALUES ($1, $2, 'demo', 'Demo account', 'demo', 'ACTIVE')
+        """,
+        account_id,
+        f"{account_id}@example.test",
+    )
+    return account_id
+
+
+async def insert_listing(connection: asyncpg.Connection, landlord_id: UUID, apartment: str) -> UUID:
+    unit_id, listing_id = uuid4(), uuid4()
+    await connection.execute(
+        """
+        INSERT INTO rental_units
+            (id, landlord_id, city, street, building, apartment, normalized_address)
+        VALUES ($1, $2, 'Omsk', 'Demo', '1', $3, $4)
+        """,
+        unit_id,
+        landlord_id,
+        apartment,
+        f"omsk|demo|1|{apartment}",
+    )
+    await connection.execute(
+        """
+        INSERT INTO listings (id, availability_unit_id, landlord_id, visibility)
+        VALUES ($1, $2, $3, 'PUBLISHED')
+        """,
+        listing_id,
+        unit_id,
+        landlord_id,
+    )
+    return listing_id
+
+
+async def insert_tariff(
+    connection: asyncpg.Connection, listing_id: UUID, version_number: int, rental_type: str
+) -> UUID:
+    version_id, tariff_id = uuid4(), uuid4()
+    await connection.execute(
+        """
+        INSERT INTO listing_versions (
+            id, listing_id, version_number, moderation_status, public_address,
+            private_address, district, rooms, description, rules
+        )
+        VALUES ($1, $2, $3, 'APPROVED', 'Demo', 'Demo 1', 'Demo', 1, 'Demo', '')
+        """,
+        version_id,
+        listing_id,
+        version_number,
+    )
+    created_at = await connection.fetchval(
+        """
+        INSERT INTO rental_tariffs (id, listing_version_id, rental_type, rate, currency)
+        VALUES ($1, $2, $3, 1000.00, 'RUB')
+        RETURNING created_at
+        """,
+        tariff_id,
+        version_id,
+        rental_type,
+    )
+    assert created_at is not None
+    return tariff_id
+
+
+async def insert_booking(
+    connection: asyncpg.Connection, tariff_id: UUID, tenant_id: UUID, start: date, end: date
+) -> UUID:
+    booking_id = uuid4()
+    await connection.execute(
+        """
+        INSERT INTO bookings (
+            id, listing_id, listing_version_id, availability_unit_id, tenant_id,
+            landlord_id, start_date, end_date, status, total_price, currency, rental_terms,
+            rental_tariff_id, deadline_at, checkin_at, checkout_at, created_at
+        )
+        SELECT $1, l.id, v.id, l.availability_unit_id, $2, l.landlord_id, $3, $4,
+            'PENDING', t.rate, t.currency, '{}'::jsonb, t.id, now(), now(), now(), now()
+        FROM rental_tariffs t
+        JOIN listing_versions v ON v.id = t.listing_version_id
+        JOIN listings l ON l.id = v.listing_id
+        WHERE t.id = $5
+        """,
+        booking_id,
+        tenant_id,
+        start,
+        end,
+        tariff_id,
+    )
+    return booking_id
+
+
+async def insert_block(
+    connection: asyncpg.Connection, booking_id: UUID, *, active: bool = True
+) -> None:
+    result = await connection.execute(
+        """
+        INSERT INTO blocked_periods (id, booking_id, availability_unit_id, period, active)
+        SELECT $1, id, availability_unit_id, daterange(start_date, end_date, '[)'), $3
+        FROM bookings WHERE id = $2
+        """,
+        uuid4(),
+        booking_id,
+        active,
+    )
+    assert result == "INSERT 0 1"
+
+
+async def check_blocked_periods(dsn: str) -> None:
+    start, boundary, end = date(2030, 1, 10), date(2030, 2, 12), date(2030, 3, 14)
+    async with asyncpg.create_pool(dsn, min_size=2, max_size=2, command_timeout=10) as pool:
+        async with pool.acquire() as connection:
+            landlord_id = await insert_account(connection)
+            tenant_id = await insert_account(connection)
+            first_listing = await insert_listing(connection, landlord_id, "1")
+            second_listing = await insert_listing(connection, landlord_id, "2")
+            daily = await insert_tariff(connection, first_listing, 1, "daily")
+            monthly = await insert_tariff(connection, first_listing, 2, "monthly")
+            other_unit = await insert_tariff(connection, second_listing, 1, "daily")
+
+        async def reserve_conflicting_period(backend_pid: asyncio.Future[int]) -> None:
+            with pytest.raises(asyncpg.ExclusionViolationError) as conflict:
+                async with pool.acquire() as connection, connection.transaction():
+                    booking_id = await insert_booking(
+                        connection, monthly, tenant_id, start, boundary
+                    )
+                    backend_pid.set_result(connection.get_server_pid())
+                    await insert_block(connection, booking_id)
+            assert conflict.value.constraint_name == "blocked_periods_no_overlap"
+
+        async with (
+            asyncio.timeout(15),
+            asyncio.TaskGroup() as transactions,
+            pool.acquire() as connection,
+            connection.transaction(),
+        ):
+            winner = await insert_booking(connection, daily, tenant_id, start, boundary)
+            await insert_block(connection, winner)
+            backend_pid = asyncio.get_running_loop().create_future()
+            transactions.create_task(reserve_conflicting_period(backend_pid))
+            pid = await backend_pid
+            # Commit only after PostgreSQL reports that the second insert is waiting.
+            while not await connection.fetchval(
+                "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))", pid
+            ):
+                await asyncio.sleep(0.01)
+
+        async with pool.acquire() as connection:
+            assert await connection.fetchval("SELECT count(*) FROM bookings") == 1
+            assert await connection.fetchval("SELECT count(*) FROM blocked_periods") == 1
+            period = await connection.fetchval(
+                "SELECT period FROM blocked_periods WHERE booking_id = $1", winner
+            )
+            assert period == asyncpg.Range(start, boundary, lower_inc=True, upper_inc=False)
+
+            adjacent = await insert_booking(connection, monthly, tenant_id, boundary, end)
+            await insert_block(connection, adjacent)
+            unrelated = await insert_booking(connection, other_unit, tenant_id, start, boundary)
+            await insert_block(connection, unrelated)
+            history = await insert_booking(connection, daily, tenant_id, start, boundary)
+            await insert_block(connection, history, active=False)
+
+            with pytest.raises(asyncpg.ExclusionViolationError) as conflict:
+                await connection.execute(
+                    "UPDATE blocked_periods SET active = true WHERE booking_id = $1", history
+                )
+            assert conflict.value.constraint_name == "blocked_periods_no_overlap"
+
+            for invalid_period in (
+                asyncpg.Range(empty=True),
+                asyncpg.Range(None, boundary),
+                asyncpg.Range(start, None),
+            ):
+                with pytest.raises(asyncpg.CheckViolationError) as invalid:
+                    await connection.execute(
+                        "UPDATE blocked_periods SET period = $1 WHERE booking_id = $2",
+                        invalid_period,
+                        adjacent,
+                    )
+                assert invalid.value.constraint_name == "blocked_periods_half_open"
+
+            with pytest.raises(asyncpg.CheckViolationError) as reversed_dates:
+                await insert_booking(connection, daily, tenant_id, end, boundary)
+            assert reversed_dates.value.constraint_name == "bookings_dates_ordered"
+
+            await connection.execute(
+                "UPDATE blocked_periods SET active = false WHERE booking_id = $1", winner
+            )
+            updated = await connection.execute(
+                "UPDATE blocked_periods SET active = true WHERE booking_id = $1", history
+            )
+            assert updated == "UPDATE 1"
+
+
+def test_initial_schema_enforces_blocked_periods(migration_database: tuple[str, Config]) -> None:
+    dsn, config = migration_database
+    command.upgrade(config, "head")
+    try:
+        asyncio.run(check_blocked_periods(dsn))
+    finally:
+        command.downgrade(config, "base")
