@@ -22,6 +22,7 @@ from rental_app.bookings.domain.values import DateRange, Money, RentalType
 from rental_app.bookings.ports import BookingStore, BookingStoreError
 
 ROOT = Path(__file__).resolve().parents[1]
+DISABLED_HASH = "$argon2id$v=19$m=32768,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$" + "A" * 43
 START = date(2030, 2, 1)
 BOUNDARY = date(2030, 3, 2)
 END = date(2030, 4, 3)
@@ -89,9 +90,9 @@ async def insert_listing(connection: asyncpg.Connection) -> ListingSeed:
         await connection.executemany(
             """
             INSERT INTO accounts (id, email, phone, display_name, password_hash, status)
-            VALUES ($1, $2, 'demo', 'Demo account', 'demo', 'ACTIVE')
+            VALUES ($1, $2, 'demo', 'Demo account', $3, 'ACTIVE')
             """,
-            [(account, f"{account}@example.test") for account in (landlord, tenant)],
+            [(account, f"{account}@example.test", DISABLED_HASH) for account in (landlord, tenant)],
         )
         await connection.execute(
             """

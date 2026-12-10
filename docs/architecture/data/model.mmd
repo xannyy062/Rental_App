@@ -202,6 +202,7 @@ erDiagram
         uuid contract_id FK
         int version_number "unique within agreement"
         string content_digest
+        jsonb snapshot "private immutable render inputs"
         timestamptz created_at
     }
     pdf_generations {
@@ -323,6 +324,7 @@ erDiagram
         string request_digest
         int response_status
         uuid resource_id
+        jsonb response_body "safe replay projection"
         timestamptz expires_at
         timestamptz created_at
     }
@@ -352,7 +354,7 @@ erDiagram
     listing_versions ||--o{ listing_amenities : includes
     amenities ||--o{ listing_amenities : describes
     listing_versions ||--o{ available_periods : offers
-    listing_versions ||--o{ moderation_decisions : reviewed_by
+    listing_versions ||--o| moderation_decisions : reviewed_by
     accounts ||--o{ moderation_decisions : decides
     listings ||--o{ bookings : requested_for
     listing_versions ||--o{ bookings : terms_from

@@ -2,8 +2,8 @@ BEGIN;
 
 INSERT INTO accounts (id, email, phone, display_name, password_hash, status)
 VALUES
-    ('00000000-0000-4000-8000-000000000001', 'tenant@example.test', 'demo', 'Demo tenant', 'demo', 'ACTIVE'),
-    ('00000000-0000-4000-8000-000000000002', 'landlord@example.test', 'demo', 'Demo landlord', 'demo', 'ACTIVE')
+    ('00000000-0000-4000-8000-000000000001', 'tenant@example.test', 'demo', 'Demo tenant', '$argon2id$v=19$m=32768,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'ACTIVE'),
+    ('00000000-0000-4000-8000-000000000002', 'landlord@example.test', 'demo', 'Demo landlord', '$argon2id$v=19$m=32768,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'ACTIVE')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO rental_units (id, landlord_id, city, street, building, apartment, normalized_address)
