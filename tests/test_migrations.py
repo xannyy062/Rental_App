@@ -31,6 +31,8 @@ TABLES = {
     "amenities",
     "listing_visibility_decisions",
     "photo_uploads",
+    "listing_photos",
+    "listing_amenities",
 }
 
 

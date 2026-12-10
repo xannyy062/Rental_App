@@ -800,3 +800,116 @@ def test_private_upload_reencodes_and_expires(accounts_client: tuple[str, TestCl
     asyncio.run(verify_and_expire())
     assert client.get(location, headers=owner).status_code == 404
     assert client.post("/v1/uploads", **payload).status_code == 201
+
+
+def test_listing_submissions_hide_until_moderated(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    dsn, client = accounts_client
+
+    async def execute(sql: str, *args: object) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(sql, *args)
+        finally:
+            await connection.close()
+
+    def register(email: str) -> dict[str, str]:
+        result = client.post("/v1/accounts", json={**REGISTRATION, "email": email})
+        assert result.status_code == 201
+        token = client.post(
+            "/v1/auth/token", json={"email": email, "password": REGISTRATION["password"]}
+        )
+        assert token.status_code == 200
+        return {"Authorization": f"Bearer {token.json()['access_token']}"}
+
+    owner = register("listing-owner@example.net")
+    reviewer = register("listing-moderator@example.net")
+    asyncio.run(
+        execute(
+            "UPDATE accounts SET is_moderator = true WHERE email = $1",
+            "listing-moderator@example.net",
+        )
+    )
+    image = BytesIO()
+    Image.new("RGB", (20, 10), "green").save(image, "PNG")
+    upload = client.post(
+        "/v1/uploads", headers={"Content-Type": "image/png", **owner}, content=image.getvalue()
+    )
+    assert upload.status_code == 201
+    photo = upload.json()["id"]
+    amenity_id = str(uuid4())
+    asyncio.run(
+        execute("INSERT INTO amenities (id,code,name) VALUES ($1,'wifi','Wi-Fi')", amenity_id)
+    )
+    details = {
+        "district": "Центральный",
+        "rooms": 2,
+        "description": "Синтетическое объявление",
+        "rules": "Без шума ночью",
+        "tariffs": [{"type": "daily", "rate": "2100.50"}],
+        "availability": [{"start": "2032-01-10", "end": "2032-01-20"}],
+        "photo_ids": [photo],
+        "amenity_ids": [amenity_id],
+    }
+    address = {"city": "Омск", "street": "Тестовая", "building": "15", "apartment": "17342"}
+    payload = details | {"address": address}
+    initial = client.post("/v1/listings", headers=owner, json=payload)
+    assert initial.status_code == 201, initial.text
+    verify_contract("/v1/listings", "POST", initial)
+    data = initial.json()
+    assert data["version_number"] == 1
+    assert data["moderation_status"] == "PENDING_REVIEW"
+    path = f"/v1/listings/{data['listing_id']}"
+    old_version = initial.headers["Location"]
+    public_photo = f"{path}/photos/{photo}"
+    assert client.get(old_version, headers=owner).json() == data
+    assert client.get(old_version, headers=reviewer).status_code == 404
+    assert client.get(path).status_code == 404
+    assert client.get(public_photo).status_code == 404
+    review_photo = f"{old_version}/photos/{photo}"
+    assert client.get(review_photo).status_code == 401
+    assert client.get(review_photo, headers=owner).headers["content-type"] == "image/jpeg"
+    assert client.get(review_photo, headers=reviewer).status_code == 200
+    unrelated = register("listing-neighbor@example.net")
+    assert client.get(review_photo, headers=unrelated).status_code == 404
+    duplicate = client.post(
+        "/v1/listings",
+        headers=owner,
+        json=payload | {"address": address | {"street": "  тЕСтоВАя  "}},
+    )
+    assert duplicate.status_code == 409
+    other = client.post("/v1/listings", headers=reviewer, json=payload)
+    assert other.status_code == 422
+    invalid_period = details | {"availability": [{"start": "2032-01-15", "end": "2032-01-10"}]}
+    assert client.post(f"{path}/versions", headers=owner, json=invalid_period).status_code == 422
+    assert client.post(f"{path}/versions", headers=reviewer, json=details).status_code == 404
+    decision = client.post(
+        f"{old_version}/moderation-decisions", headers=reviewer, json={"outcome": "APPROVED"}
+    )
+    assert decision.status_code == 201
+    version = client.get(path)
+    verify_contract("/v1/listings/{id}", "GET", version, identifier=data["listing_id"])
+    assert version.json()["photo_ids"] == [photo]
+    assert version.json()["amenity_codes"] == ["wifi"]
+    assert "17342" not in version.text
+    public = client.get(public_photo)
+    assert public.headers["content-type"] == "image/jpeg"
+    with Image.open(BytesIO(public.content)) as rendered:
+        assert rendered.format == "JPEG"
+        assert not rendered.getexif()
+
+    changed = client.post(
+        f"{path}/versions", headers=owner, json=details | {"description": "Новая версия"}
+    )
+    assert changed.status_code == 201, changed.text
+    verify_contract("/v1/listings/{id}/versions", "POST", changed, identifier=data["listing_id"])
+    assert changed.json()["version_number"] == 2
+    assert client.get(path).status_code == 404
+    assert client.get(public_photo).status_code == 404
+    assert client.get(old_version, headers=owner).json()["moderation_status"] == "APPROVED"
+    assert client.get(changed.headers["Location"], headers=owner).json() == changed.json()
