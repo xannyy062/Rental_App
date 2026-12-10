@@ -153,6 +153,10 @@ jobs:
           persist-credentials: false
       - name: Validate Compose configuration
         run: docker compose config --quiet
+      - name: Validate local versioned API Compose
+        run: |
+          JWT_SIGNING_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
+            docker compose -f compose.v1.yaml config --quiet
       - name: Build Docker image
         run: docker build --tag rental-app:ci --build-arg "APP_VERSION=$APP_VERSION" .
       - name: Start smoke test container
