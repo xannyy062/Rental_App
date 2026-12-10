@@ -693,6 +693,74 @@ paths:
         '422': {description: Невалидный идентификатор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/confirmation:
+    post:
+      operationId: confirmBooking
+      summary: Подтвердить ожидающую заявку
+      description: >
+        Рентье подтверждает свою действующую заявку. Сервер фиксирует дедлайн
+        оплаты, сохраняет блокировку и ставит задачу начальной версии PDF в БД.
+        Наличие задачи не означает готовность PDF.
+      tags: [bookings]
+      parameters: [*bookingId]
+      responses:
+        '201':
+          description: Подтверждение сохранено; задача начального PDF ожидает обработки.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/bookings/00000000-0000-4000-8000-000000000701/status-changes/00000000-0000-4000-8000-000000000902
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BookingChange'}
+              example:
+                id: 00000000-0000-4000-8000-000000000902
+                old_status: PENDING
+                new_status: CONFIRMED
+                created_at: '2030-02-27T16:00:00+06:00'
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Подтверждение доступно только рентье этой заявки., content: *problemContent}
+        '404': {description: Заявка отсутствует или ресурс чужой., content: *problemContent}
+        '409': {description: Заявка уже изменилась или истекла., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/contract:
+    get:
+      operationId: getBookingContractMetadata
+      summary: Получить состояние договора своей заявки
+      description: Не включает содержимое документа, внутренний ключ или секреты.
+      tags: [bookings]
+      parameters: [*bookingId]
+      responses:
+        '200':
+          description: Состояние договора и начальной/итоговой генерации.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, status, version_id, initial, final]
+                properties:
+                  id: {$ref: '#/components/schemas/UUID'}
+                  status: {type: string, enum: [DRAFT, SIGNED, VOID]}
+                  version_id: {$ref: '#/components/schemas/UUID'}
+                  initial: {$ref: '#/components/schemas/PdfProgress'}
+                  final:
+                    anyOf:
+                      - $ref: '#/components/schemas/PdfProgress'
+                      - type: 'null'
+              example:
+                id: 00000000-0000-4000-8000-000000000751
+                status: DRAFT
+                version_id: 00000000-0000-4000-8000-000000000752
+                initial: {status: GENERATING, attempts: 0}
+                final: null
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Договор отсутствует или ресурс чужой., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
 components:
   securitySchemes:
     accessToken:
@@ -833,6 +901,13 @@ components:
             - type: 'null'
         new_status: {$ref: '#/components/schemas/BookingStatus'}
         created_at: {type: string, format: date-time}
+    PdfProgress:
+      type: object
+      additionalProperties: false
+      required: [status, attempts]
+      properties:
+        status: {type: string, enum: [GENERATING, READY, FAILED]}
+        attempts: {type: integer, minimum: 0}
     Problem:
       type: object
       description: Единая ошибка RFC 9457, без секретов или внутренних деталей.
