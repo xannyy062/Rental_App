@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     local_pdf_worker_enabled: bool = False
     local_pdf_font_path: Path | None = None
     local_demo_code_spool: Path | None = None
+    local_booking_lifecycle_enabled: bool = False
     auth_allowed_origins: tuple[str, ...] = ("http://localhost:8080",)
 
     @field_validator("jwt_signing_secret")

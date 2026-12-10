@@ -118,11 +118,13 @@ def create_payment_router(
         response.headers["Location"] = f"/v1/bookings/{id}/payment"
         return to_operation(outcome.row)
 
-    async def read_operations(id: UUID, request: Request) -> list[PaymentOperation]:
+    async def read_operations(
+        id: UUID, request: Request, allow_moderation: bool = False
+    ) -> list[PaymentOperation]:
         actor = await read_account(request, get_account_service())
         try:
             async with connections() as connection:
-                items = await BookingPayments(connection).operations(id, actor.id)
+                items = await BookingPayments(connection).operations(id, actor.id, allow_moderation)
         except BookingNotFoundError as exc:
             raise ApiProblemError("not-found") from exc
         except (PostgresError, InterfaceError, OSError, TimeoutError) as exc:
@@ -148,6 +150,6 @@ def create_payment_router(
 
     @router.get("/{id}/payment/operations")
     async def payment_operations(id: UUID, request: Request) -> PaymentOperations:
-        return PaymentOperations(items=await read_operations(id, request))
+        return PaymentOperations(items=await read_operations(id, request, allow_moderation=True))
 
     return router

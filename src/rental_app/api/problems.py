@@ -28,6 +28,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "review-booking-state": (409, "Booking must be completed before review"),
     "review-exists": (409, "Review already exists for this side of the booking"),
     "listing-state": (409, "Listing cannot be published in its current state"),
+    "moderation-state": (409, "Moderation transition is unavailable"),
     "communication-conflict": (409, "Conversation or message conflicts with existing data"),
     "photo-size": (413, "Photo exceeds upload limit"),
     "photo-format": (415, "Unsupported photo format"),

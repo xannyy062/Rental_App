@@ -10,6 +10,7 @@ services:
       DATABASE_URL: postgresql://rental:rental_demo@db:5432/rental_lr04_v1
       ENVIRONMENT: development
       LOCAL_PDF_WORKER_ENABLED: "true"
+      LOCAL_BOOKING_LIFECYCLE_ENABLED: "true"
       LOCAL_DEMO_CODE_SPOOL: /run/rental-demo-mails
       JWT_SIGNING_SECRET: ${JWT_SIGNING_SECRET:?Set JWT_SIGNING_SECRET for this local demo}
       AUTH_ALLOWED_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080"]'

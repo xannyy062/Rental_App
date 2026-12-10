@@ -26,6 +26,19 @@ SELECT_PARTICIPANT_JOB = """
     LEFT JOIN pdf_generations AS p ON p.contract_version_id = version.id AND p.kind = $3
     WHERE b.id = $1 AND b.confirmed_at IS NOT NULL AND ($2 = b.landlord_id OR $2 = b.tenant_id)
 """
+SELECT_DOWNLOAD_JOB = SELECT_PARTICIPANT_JOB.replace(
+    "($2 = b.landlord_id OR $2 = b.tenant_id)",
+    """(
+        $2 IN (b.landlord_id,b.tenant_id) OR EXISTS (
+            SELECT FROM accounts AS viewer
+            JOIN complaints AS subject ON subject.booking_id=b.id
+            LEFT JOIN moderation_case_decisions AS decision ON decision.complaint_id=subject.id
+            WHERE viewer.id=$2 AND viewer.is_moderator AND viewer.status='ACTIVE'
+              AND decision.id IS NULL
+        )
+    )""",
+)
+
 
 CLAIM_NEXT = """
     WITH candidate AS (
@@ -76,7 +89,7 @@ class PdfJobs:
         self.connection = connection
 
     async def download(self, booking: UUID, actor: UUID, kind: PdfKind) -> bytes:
-        row = await self.connection.fetchrow(SELECT_PARTICIPANT_JOB, booking, actor, kind)
+        row = await self.connection.fetchrow(SELECT_DOWNLOAD_JOB, booking, actor, kind)
         if row is None:
             raise PdfNotFoundError
         if row["status"] != "READY" or row["local_payload"] is None:

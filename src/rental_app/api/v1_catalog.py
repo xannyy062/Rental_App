@@ -53,6 +53,16 @@ class PublicListingDetails(PublicListing):
     amenity_codes: list[str]
 
 
+class GeocodingCandidate(BaseModel):
+    address: str
+    latitude: float
+    longitude: float
+
+
+class GeocodingResults(BaseModel):
+    items: list[GeocodingCandidate]
+
+
 class CatalogPage(BaseModel):
     items: list[PublicListing]
     next_cursor: str | None
@@ -128,6 +138,34 @@ def create_catalog_router(
 ) -> APIRouter:
     router = APIRouter(prefix="/v1", tags=["catalog"])
     cursors = Cursors(secret)
+
+    @router.get("/geocoding-results")
+    async def geocoding(
+        request: Request,
+        query: Annotated[str, Query(min_length=3, max_length=120)],
+        limit: Annotated[int, Query(ge=1, le=10)] = 5,
+    ) -> GeocodingResults:
+        actor = await read_account(request, get_account_service())
+        if actor.status != "ACTIVE":
+            raise ApiProblemError("forbidden")
+        query = query.strip()
+        if len(query) < 3:
+            raise ApiProblemError("validation")
+        try:
+            async with connections() as connection:
+                rows = await CatalogPostgres(connection).geocoding(query, limit)
+        except (PostgresError, InterfaceError, OSError, TimeoutError):
+            raise ApiProblemError("unavailable") from None
+        return GeocodingResults(
+            items=[
+                GeocodingCandidate(
+                    address=row["public_address"],
+                    latitude=float(row["latitude"]),
+                    longitude=float(row["longitude"]),
+                )
+                for row in rows
+            ]
+        )
 
     @router.get("/listings")
     async def find_listings(

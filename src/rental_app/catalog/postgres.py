@@ -63,6 +63,13 @@ PUBLIC_DETAILS = f"""
               WHERE la.listing_version_id = current.version_id ORDER BY a.code) AS amenity_codes
     FROM current WHERE current.id = $1
 """
+GEO_MATCHES = f"""
+    WITH current AS ({CURRENT_LISTING})
+    SELECT DISTINCT public_address, latitude, longitude FROM current
+    WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+      AND position(lower($1::text) IN lower(public_address)) > 0
+    ORDER BY public_address, latitude, longitude LIMIT $2
+"""
 PUBLIC_PHOTO = f"""
     WITH current AS ({CURRENT_LISTING})
     SELECT p.normalized_jpeg FROM current
@@ -177,6 +184,9 @@ class CatalogPostgres:
 
     async def public(self, identifier: UUID) -> Record | None:
         return await self.connection.fetchrow(PUBLIC_DETAILS, identifier)
+
+    async def geocoding(self, query: str, limit: int) -> list[Record]:
+        return await self.connection.fetch(GEO_MATCHES, query, limit)
 
     async def public_photo(self, identifier: UUID, photo: UUID) -> bytes | None:
         data = await self.connection.fetchval(PUBLIC_PHOTO, identifier, photo)

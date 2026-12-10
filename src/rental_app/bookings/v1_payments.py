@@ -67,11 +67,26 @@ class BookingPayments:
             raise BookingNotFoundError
         return row
 
-    async def operations(self, booking: UUID, actor: UUID) -> list[Record]:
+    async def operations(
+        self, booking: UUID, actor: UUID, allow_moderation: bool = False
+    ) -> list[Record]:
         exists = await self.connection.fetchval(
-            "SELECT EXISTS(SELECT FROM bookings WHERE id = $1 AND $2 IN (tenant_id, landlord_id))",
+            """
+            SELECT EXISTS (
+                SELECT FROM bookings AS b WHERE b.id=$1
+                  AND ($2 IN (b.tenant_id,b.landlord_id) OR ($3 AND EXISTS (
+                    SELECT FROM accounts AS viewer
+                    JOIN complaints AS subject ON subject.booking_id=b.id
+                    LEFT JOIN moderation_case_decisions AS decision
+                        ON decision.complaint_id=subject.id
+                    WHERE viewer.id=$2 AND viewer.is_moderator AND viewer.status='ACTIVE'
+                      AND decision.id IS NULL
+                  )))
+            )
+            """,
             booking,
             actor,
+            allow_moderation,
         )
         if not exists:
             raise BookingNotFoundError

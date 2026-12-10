@@ -22,6 +22,7 @@ from rental_app.api.system import router as system_router
 from rental_app.api.v1_bookings import create_v1_bookings_router
 from rental_app.api.v1_catalog import create_catalog_router
 from rental_app.api.v1_communications import create_communications_router
+from rental_app.api.v1_complaints import create_complaints_router
 from rental_app.api.v1_contract_pdfs import create_contract_pdf_router
 from rental_app.api.v1_listing_submissions import create_listing_submissions_router
 from rental_app.api.v1_owner_listings import create_owner_listings_router
@@ -32,6 +33,7 @@ from rental_app.api.v1_signatures import create_signatures_router
 from rental_app.bookings.api.bookings import BookingOperation, create_bookings_router
 from rental_app.bookings.bootstrap import create_booking_service, run_postgres_booking
 from rental_app.bookings.domain.models import Booking
+from rental_app.bookings.lifecycle import run_lifecycle
 from rental_app.bookings.services.booking_service import BookingService
 from rental_app.config import Settings, get_settings
 from rental_app.contracts.code_delivery import run_code_delivery
@@ -116,9 +118,18 @@ def create_app(
                 code_task = asyncio.create_task(
                     run_code_delivery(connections, code_secrets, demo_spool)
                 )
+            lifecycle_task: asyncio.Task[None] | None = None
+            if resolved_settings.local_booking_lifecycle_enabled:
+                if not demo_enabled or signing_secret is None:
+                    raise RuntimeError("The local booking lifecycle requires an authenticated demo")
+                lifecycle_task = asyncio.create_task(run_lifecycle(connections))
             try:
                 yield
             finally:
+                if lifecycle_task is not None:
+                    lifecycle_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await lifecycle_task
                 if code_task is not None:
                     code_task.cancel()
                     with suppress(asyncio.CancelledError):
@@ -181,6 +192,11 @@ def create_app(
             allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
         )
         app.include_router(create_accounts_router(account_service, origins))
+        app.include_router(
+            create_complaints_router(
+                account_service, connections, signing_secret.get_secret_value()
+            )
+        )
         app.include_router(create_contract_pdf_router(account_service, connections))
         app.include_router(
             create_communications_router(
