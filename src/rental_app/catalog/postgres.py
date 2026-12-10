@@ -56,7 +56,19 @@ PUBLIC_CATALOG = f"""
 """
 PUBLIC_DETAILS = f"""
     WITH current AS ({CURRENT_LISTING})
-    SELECT current.*, ({PUBLIC_TARIFFS}) AS tariffs FROM current WHERE current.id = $1
+    SELECT current.*, ({PUBLIC_TARIFFS}) AS tariffs,
+        ARRAY(SELECT photo_id FROM listing_photos WHERE listing_version_id = current.version_id
+              ORDER BY position) AS photo_ids,
+        ARRAY(SELECT a.code FROM listing_amenities AS la JOIN amenities AS a ON a.id = la.amenity_id
+              WHERE la.listing_version_id = current.version_id ORDER BY a.code) AS amenity_codes
+    FROM current WHERE current.id = $1
+"""
+PUBLIC_PHOTO = f"""
+    WITH current AS ({CURRENT_LISTING})
+    SELECT p.normalized_jpeg FROM current
+    JOIN listing_photos AS lp ON lp.listing_version_id = current.version_id
+    JOIN photo_uploads AS p ON p.id = lp.photo_id
+    WHERE current.id = $1 AND p.id = $2
 """
 FREE_WINDOWS = f"""
     WITH current AS ({CURRENT_LISTING})
@@ -78,6 +90,8 @@ FREE_WINDOWS = f"""
 """
 QUEUE = """
     SELECT v.id, v.listing_id, v.district, v.description, v.created_at,
+           ARRAY(SELECT photo_id FROM listing_photos WHERE listing_version_id = v.id
+                 ORDER BY position) AS photo_ids,
            EXISTS (
                SELECT FROM rental_units AS other
                WHERE other.landlord_id <> r.landlord_id
@@ -163,6 +177,10 @@ class CatalogPostgres:
 
     async def public(self, identifier: UUID) -> Record | None:
         return await self.connection.fetchrow(PUBLIC_DETAILS, identifier)
+
+    async def public_photo(self, identifier: UUID, photo: UUID) -> bytes | None:
+        data = await self.connection.fetchval(PUBLIC_PHOTO, identifier, photo)
+        return None if data is None else bytes(data)
 
     async def free(self, identifier: UUID, start: date, end: date) -> list[Record]:
         return await self.connection.fetch(FREE_WINDOWS, identifier, start, end)

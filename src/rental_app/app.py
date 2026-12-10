@@ -20,6 +20,7 @@ from rental_app.api.problems import ApiProblemError, render_problem
 from rental_app.api.system import router as system_router
 from rental_app.api.v1_bookings import create_v1_bookings_router
 from rental_app.api.v1_catalog import create_catalog_router
+from rental_app.api.v1_listing_submissions import create_listing_submissions_router
 from rental_app.api.v1_owner_listings import create_owner_listings_router
 from rental_app.api.v1_photos import create_photo_router
 from rental_app.bookings.api.bookings import BookingOperation, create_bookings_router
@@ -144,6 +145,7 @@ def create_app(
         )
         app.include_router(create_accounts_router(account_service, origins))
         app.include_router(create_photo_router(account_service, connections))
+        app.include_router(create_listing_submissions_router(account_service, connections))
         app.include_router(
             create_v1_bookings_router(
                 account_service, connections, signing_secret.get_secret_value()

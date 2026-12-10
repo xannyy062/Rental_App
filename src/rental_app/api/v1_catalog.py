@@ -48,6 +48,11 @@ class PublicListing(BaseModel):
     tariffs: list[Tariff]
 
 
+class PublicListingDetails(PublicListing):
+    photo_ids: list[UUID]
+    amenity_codes: list[str]
+
+
 class CatalogPage(BaseModel):
     items: list[PublicListing]
     next_cursor: str | None
@@ -68,6 +73,7 @@ class Candidate(BaseModel):
     district: str
     description: str
     possible_duplicate: bool
+    photo_ids: list[UUID]
     created_at: datetime
 
 
@@ -159,7 +165,7 @@ def create_catalog_router(
         return CatalogPage(items=[public_listing(row) for row in page], next_cursor=following)
 
     @router.get("/listings/{id}")
-    async def get_listing(id: UUID) -> PublicListing:
+    async def get_listing(id: UUID) -> PublicListingDetails:
         try:
             async with connections() as connection:
                 row = await CatalogPostgres(connection).public(id)
@@ -167,7 +173,22 @@ def create_catalog_router(
             raise ApiProblemError("unavailable") from None
         if row is None:
             raise ApiProblemError("not-found")
-        return public_listing(row)
+        return PublicListingDetails(
+            **public_listing(row).model_dump(),
+            photo_ids=row["photo_ids"],
+            amenity_codes=row["amenity_codes"],
+        )
+
+    @router.get("/listings/{id}/photos/{photo_id}")
+    async def get_public_photo(id: UUID, photo_id: UUID) -> Response:
+        try:
+            async with connections() as connection:
+                data = await CatalogPostgres(connection).public_photo(id, photo_id)
+        except (PostgresError, InterfaceError, OSError, TimeoutError) as exc:
+            raise ApiProblemError("unavailable") from exc
+        if data is None:
+            raise ApiProblemError("not-found")
+        return Response(data, media_type="image/jpeg")
 
     @router.get("/listings/{id}/availability")
     async def get_availability(id: UUID, start_date: date, end_date: date) -> Availability:

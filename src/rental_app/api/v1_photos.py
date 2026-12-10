@@ -87,11 +87,14 @@ def create_photo_router(
                     raise ApiProblemError("forbidden")
                 # Serialize per account, combine bounded cleanup with a rolling quota.
                 await connection.execute(
-                    "DELETE FROM photo_uploads WHERE owner_id = $1 AND expires_at <= now()",
+                    "DELETE FROM photo_uploads WHERE owner_id = $1 "
+                    "AND expires_at <= now() AND bound_listing_id IS NULL",
                     actor_id,
                 )
                 count = await connection.fetchval(
-                    "SELECT count(*) FROM photo_uploads WHERE owner_id = $1", actor_id
+                    "SELECT count(*) FROM photo_uploads WHERE owner_id = $1 "
+                    "AND bound_listing_id IS NULL",
+                    actor_id,
                 )
                 if count >= 30:
                     raise ApiProblemError("rate-limited", headers={"Retry-After": "86400"})
@@ -123,7 +126,8 @@ def create_photo_router(
                     """
                     SELECT p.id, p.width, p.height, p.expires_at
                     FROM photo_uploads AS p JOIN accounts AS a ON a.id = p.owner_id
-                    WHERE p.id = $1 AND p.owner_id = $2 AND p.expires_at > now()
+                    WHERE p.id = $1 AND p.owner_id = $2
+                      AND (p.expires_at > now() OR p.bound_listing_id IS NOT NULL)
                       AND a.status = 'ACTIVE'
                     """,
                     id,

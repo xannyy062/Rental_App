@@ -20,6 +20,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "forbidden": (403, "Operation is not allowed"),
     "not-found": (404, "Resource not found"),
     "duplicate-email": (409, "Account already exists"),
+    "duplicate-address": (409, "Owner already registered this address"),
     "dates-unavailable": (409, "Dates already booked"),
     "already-decided": (409, "Listing version already reviewed or superseded"),
     "booking-state": (409, "Booking transition is unavailable"),
