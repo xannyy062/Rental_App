@@ -23,6 +23,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "dates-unavailable": (409, "Dates already booked"),
     "already-decided": (409, "Listing version already reviewed or superseded"),
     "booking-state": (409, "Booking transition is unavailable"),
+    "listing-state": (409, "Listing cannot be published in its current state"),
     "validation": (422, "Request validation failed"),
     "idempotency-payload-mismatch": (422, "Idempotency key already used"),
     "rate-limited": (429, "Too many requests"),
