@@ -370,7 +370,7 @@ def test_bookings_are_not_registered_in_production(payload: dict[str, str]) -> N
     app = create_app(Settings(database_url=DATABASE_URL, environment="production"))
     with TestClient(app) as client:
         assert client.post("/bookings", json=payload).status_code == 404
-        assert "/bookings" not in client.get("/openapi.json").json()["paths"]
+        assert client.get("/openapi.json").status_code == 404
         assert client.get("/health").status_code == 200
 
 
