@@ -34,6 +34,8 @@ TABLES = {
     "listing_photos",
     "listing_amenities",
     "payment_operations",
+    "signature_codes",
+    "contract_signatures",
     "reviews",
     "conversations",
     "conversation_messages",
