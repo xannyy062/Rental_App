@@ -761,6 +761,122 @@ paths:
         '422': {description: Невалидный идентификатор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/amenities:
+    get:
+      operationId: listAmenities
+      summary: Получить справочник удобств
+      tags: [catalog]
+      security: []
+      responses:
+        '200':
+          description: Элементы справочника в стабильном порядке.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Amenity'}
+              example:
+                items:
+                  - {id: 00000000-0000-4000-8000-000000000601, code: wifi, name: Wi-Fi}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/accounts/me/listings:
+    get:
+      operationId: listMyListings
+      summary: Получить собственные объявления всех состояний
+      tags: [catalog]
+      parameters: [*catalogLimit, *catalogCursor]
+      responses:
+        '200':
+          description: Страница объявлений текущего владельца.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/OwnedListing'}
+                  next_cursor: {type: [string, 'null']}
+              example: {items: [], next_cursor: null}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '422': {description: Невалидный курсор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/accounts/me/listings/{id}/versions:
+    get:
+      operationId: getMyListingVersions
+      summary: Получить версии и решения по собственному объявлению
+      tags: [catalog]
+      parameters: [*catalogId, *catalogLimit, *catalogCursor]
+      responses:
+        '200':
+          description: История версий и решений без внутренних идентификаторов проверяющего.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/OwnedListingVersion'}
+                  next_cursor: {type: [string, 'null']}
+              example: {items: [], next_cursor: null}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '404': {description: Объявление отсутствует или ресурс чужой., content: *problemContent}
+        '422': {description: Невалидный ID или курсор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/visibility:
+    post:
+      operationId: setMyListingVisibility
+      summary: Скрыть или восстановить своё объявление
+      tags: [catalog]
+      parameters: [*catalogId]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: {type: string, enum: [hide, restore]}
+                reason: {type: string, maxLength: 1000}
+            example: {action: hide}
+      responses:
+        '200':
+          description: Итоговая видимость; повтор уже применённого изменения безопасен.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, visibility]
+                properties:
+                  id: {$ref: '#/components/schemas/UUID'}
+                  visibility: {type: string}
+              example: {id: 00000000-0000-4000-8000-000000000101, visibility: HIDDEN}
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '404': {description: Объявление отсутствует или ресурс чужой., content: *problemContent}
+        '409': {description: Последняя версия не одобрена или действует запрет публикации., content: *problemContent}
+        '422': {description: Невалидные поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
 components:
   securitySchemes:
     accessToken:
@@ -908,6 +1024,44 @@ components:
       properties:
         status: {type: string, enum: [GENERATING, READY, FAILED]}
         attempts: {type: integer, minimum: 0}
+    Amenity:
+      type: object
+      additionalProperties: false
+      required: [id, code, name]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        code: {type: string}
+        name: {type: string}
+    OwnedListing:
+      type: object
+      additionalProperties: false
+      required: [id, visibility, created_at, version_id, version_number, moderation_status, address]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        visibility: {type: string}
+        created_at: {type: string, format: date-time}
+        version_id: {$ref: '#/components/schemas/UUID'}
+        version_number: {type: integer, minimum: 1}
+        moderation_status: {type: string}
+        address: {type: string}
+    OwnedListingVersion:
+      type: object
+      additionalProperties: false
+      required: [id, version_number, moderation_status, created_at, decision]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        version_number: {type: integer, minimum: 1}
+        moderation_status: {type: string}
+        created_at: {type: string, format: date-time}
+        decision:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [id, outcome, reason, created_at]
+          properties:
+            id: {$ref: '#/components/schemas/UUID'}
+            outcome: {type: string, enum: [APPROVED, REJECTED, CHANGES_REQUESTED]}
+            reason: {type: [string, 'null']}
+            created_at: {type: string, format: date-time}
     Problem:
       type: object
       description: Единая ошибка RFC 9457, без секретов или внутренних деталей.
