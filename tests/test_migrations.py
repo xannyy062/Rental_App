@@ -11,6 +11,7 @@ from alembic.config import Config
 from sqlalchemy.engine import make_url
 
 ROOT = Path(__file__).resolve().parents[1]
+DISABLED_HASH = "$argon2id$v=19$m=32768,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$" + "A" * 43
 TABLES = {
     "accounts",
     "rental_units",
@@ -20,6 +21,25 @@ TABLES = {
     "available_periods",
     "bookings",
     "blocked_periods",
+    "refresh_sessions",
+    "idempotency_keys",
+    "moderation_decisions",
+    "booking_status_changes",
+    "rental_agreements",
+    "contract_versions",
+    "pdf_generations",
+    "amenities",
+    "listing_visibility_decisions",
+    "photo_uploads",
+    "listing_photos",
+    "listing_amenities",
+    "payment_operations",
+    "signature_codes",
+    "contract_signatures",
+    "reviews",
+    "conversations",
+    "conversation_messages",
+    "in_app_notifications",
 }
 
 
@@ -99,10 +119,11 @@ async def insert_account(connection: asyncpg.Connection) -> UUID:
     await connection.execute(
         """
         INSERT INTO accounts (id, email, phone, display_name, password_hash, status)
-        VALUES ($1, $2, 'demo', 'Demo account', 'demo', 'ACTIVE')
+        VALUES ($1, $2, 'demo', 'Demo account', $3, 'ACTIVE')
         """,
         account_id,
         f"{account_id}@example.test",
+        DISABLED_HASH,
     )
     return account_id
 
@@ -325,5 +346,59 @@ def test_tenant_booking_index_applies_and_rolls_back(
         assert not asyncio.run(has_index())
         command.upgrade(config, "0002")
         assert asyncio.run(has_index())
+    finally:
+        command.downgrade(config, "base")
+
+
+def test_status_history_expansion_backfills_only_verified_pending_facts(
+    migration_database: tuple[str, Config],
+) -> None:
+    dsn, config = migration_database
+
+    async def seed_older_records() -> tuple[UUID, UUID]:
+        connection = await asyncpg.connect(dsn)
+        try:
+            landlord = await insert_account(connection)
+            tenant = await insert_account(connection)
+            listing = await insert_listing(connection, landlord, "1")
+            tariff = await insert_tariff(connection, listing, 1, "daily")
+            start, end = date(2030, 3, 10), date(2030, 3, 13)
+            pending = await insert_booking(connection, tariff, tenant, start, end)
+            confirmed = await insert_booking(connection, tariff, tenant, start, end)
+            await connection.execute(
+                "UPDATE bookings SET status = 'CONFIRMED', confirmed_at = now() WHERE id = $1",
+                confirmed,
+            )
+            return pending, confirmed
+        finally:
+            await connection.close()
+
+    async def verify(pending: UUID, confirmed: UUID, *, expanded: bool) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            assert await connection.fetchval(
+                "SELECT confirmed_at FROM bookings WHERE id = $1", confirmed
+            )
+            if expanded:
+                rows = await connection.fetch(
+                    "SELECT booking_id, old_status, new_status FROM booking_status_changes"
+                )
+                assert [tuple(row) for row in rows] == [(pending, None, "PENDING")]
+            else:
+                assert await connection.fetchval(
+                    "SELECT to_regclass('public.booking_status_changes') IS NULL"
+                )
+        finally:
+            await connection.close()
+
+    command.upgrade(config, "0005")
+    try:
+        pending, confirmed = asyncio.run(seed_older_records())
+        command.upgrade(config, "0006")
+        asyncio.run(verify(pending, confirmed, expanded=True))
+        command.downgrade(config, "0005")
+        asyncio.run(verify(pending, confirmed, expanded=False))
+        command.upgrade(config, "0006")
+        asyncio.run(verify(pending, confirmed, expanded=True))
     finally:
         command.downgrade(config, "base")

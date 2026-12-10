@@ -1,5 +1,9 @@
 FROM python:3.13.18-slim-bookworm
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /usr/local/bin/uv
 
 ENV UV_LINK_MODE=copy \
