@@ -334,3 +334,144 @@ def test_schemathesis_generated_booking_reads(accounts_client: tuple[str, TestCl
         case.validate_response(response, checks=RESPONSE_CHECKS)
 
     check()
+
+
+def test_public_catalog_and_moderation_use_postgresql(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    dsn, client = accounts_client
+    listing_id = "00000000-0000-4000-8000-000000000101"
+    original_version = "00000000-0000-4000-8000-000000000301"
+    pending_version = "00000000-0000-4000-8000-000000000302"
+    listing = f"/v1/listings/{listing_id}"
+    ranges = {"start_date": "2032-01-09", "end_date": "2032-01-15"}
+    queue = "/v1/moderation/listing-versions"
+
+    async def execute(statement: str, *args: object) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(statement, *args)
+        finally:
+            await connection.close()
+
+    def register(email: str) -> dict[str, str]:
+        account = client.post("/v1/accounts", json={**REGISTRATION, "email": email})
+        assert account.status_code == 201
+        token = client.post(
+            "/v1/auth/token", json={"email": email, "password": REGISTRATION["password"]}
+        )
+        assert token.status_code == 200
+        return {"Authorization": f"Bearer {token.json()['access_token']}"}
+
+    asyncio.run(execute((ROOT / "scripts" / "seed-lr04-demo.sql").read_text(encoding="utf-8")))
+    renter = register("renter@example.net")
+    reviewer = register("moderator@example.net")
+    asyncio.run(
+        execute("UPDATE accounts SET is_moderator = true WHERE email = $1", "moderator@example.net")
+    )
+
+    public = client.get(listing)
+    assert public.status_code == 200, public.text
+    verify_contract("/v1/listings/{id}", "GET", public, identifier=listing_id)
+    assert public.json()["address"] == "Demo Street 1" and "private_address" not in public.json()
+    search = client.get(
+        "/v1/listings", params={"district": "demo", "max_rate": "2500.50", **ranges}
+    )
+    assert search.status_code == 200, search.text
+    assert [item["id"] for item in search.json()["items"]] == [listing_id]
+    assert client.get("/v1/listings", params={"max_rate": "2500.49"}).json()["items"] == []
+    assert client.get(listing + "/availability", params=ranges).json() == {"periods": [ranges]}
+
+    reserved = client.post(
+        "/v1/bookings",
+        headers={**renter, "Idempotency-Key": "catalog-dates"},
+        json={
+            "listing_id": listing_id,
+            "rental_type": "daily",
+            "start_date": "2032-01-10",
+            "end_date": "2032-01-13",
+        },
+    )
+    assert reserved.status_code == 201
+    assert (
+        client.get("/v1/listings", params={**ranges, "rental_type": "monthly"}).json()["items"]
+        == []
+    )
+    assert client.get(listing + "/availability", params=ranges).json() == {
+        "periods": [
+            {"start_date": "2032-01-09", "end_date": "2032-01-10"},
+            {"start_date": "2032-01-13", "end_date": "2032-01-15"},
+        ]
+    }
+    assert client.get(queue).status_code == 401
+    assert client.get(queue, headers=renter).status_code == 403
+    assert client.get(queue, headers=reviewer).json()["items"] == []
+
+    asyncio.run(
+        execute(
+            """
+            INSERT INTO listing_versions (
+                id, listing_id, version_number, moderation_status, public_address,
+                private_address, district, rooms, description, rules
+            )
+            SELECT $2::uuid, listing_id, 2, 'PENDING_REVIEW', public_address,
+                private_address, district, rooms, description, rules
+            FROM listing_versions WHERE id = $1::uuid
+            """,
+            original_version,
+            pending_version,
+        )
+    )
+    assert client.get(listing).status_code == 404
+    pending = client.get(queue, headers=reviewer).json()["items"]
+    assert [x["id"] for x in pending] == [pending_version]
+    operation = f"{listing}/versions/{pending_version}/moderation-decisions"
+    assert client.post(operation, headers=renter, json={"outcome": "APPROVED"}).status_code == 403
+    assert client.post(operation, headers=reviewer, json={"outcome": "REJECTED"}).status_code == 422
+    decision = client.post(
+        operation,
+        headers=reviewer,
+        json={"outcome": "CHANGES_REQUESTED", "reason": "Уточнить правила"},
+    )
+    assert decision.status_code == 201, decision.text
+    location = decision.headers["Location"]
+    assert client.get(location, headers=reviewer).json()["reason"] == "Уточнить правила"
+    assert client.get(location, headers=renter).status_code == 404
+    assert client.post(operation, headers=reviewer, json={"outcome": "APPROVED"}).status_code == 409
+    assert client.get(listing).status_code == 404
+
+    approved_version = "00000000-0000-4000-8000-000000000303"
+    asyncio.run(
+        execute(
+            """
+            INSERT INTO listing_versions (
+                id, listing_id, version_number, moderation_status, public_address,
+                private_address, district, rooms, description, rules
+            )
+            SELECT $2::uuid, listing_id, 3, 'PENDING_REVIEW', public_address,
+                private_address, district, rooms, description, rules
+            FROM listing_versions WHERE id = $1::uuid
+            """,
+            original_version,
+            approved_version,
+        )
+    )
+    asyncio.run(
+        execute(
+            """
+            INSERT INTO rental_tariffs (id, listing_version_id, rental_type, rate, currency)
+            SELECT gen_random_uuid(), $2::uuid, rental_type, rate, currency
+            FROM rental_tariffs WHERE listing_version_id = $1::uuid
+            """,
+            original_version,
+            approved_version,
+        )
+    )
+    approve = client.post(
+        f"{listing}/versions/{approved_version}/moderation-decisions",
+        headers=reviewer,
+        json={"outcome": "APPROVED"},
+    )
+    assert approve.status_code == 201
+    assert client.get(listing).status_code == 200
+    assert client.get(approve.headers["Location"], headers=reviewer).json()["outcome"] == "APPROVED"
