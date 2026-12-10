@@ -181,7 +181,8 @@ paths:
         только после фактического подтверждения; статус сам по себе такого права не даёт.
       tags: [bookings]
       parameters:
-        - name: id
+        - &bookingId
+          name: id
           in: path
           required: true
           schema: {$ref: '#/components/schemas/UUID'}
@@ -608,6 +609,90 @@ paths:
         '422': {description: Невалидный идентификатор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/rejection:
+    post:
+      operationId: rejectBooking
+      summary: Отклонить ожидающую заявку
+      description: >
+        Рентье может отклонить свою ожидающую заявку до дедлайна. Блокировка
+        и запись истории меняются одной транзакцией. В точке дедлайна
+        фиксируется EXPIRED; попытка отказа возвращает 409.
+      tags: [bookings]
+      parameters: [*bookingId]
+      responses:
+        '201':
+          description: Отказ записан; даты освобождены.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/bookings/00000000-0000-4000-8000-000000000701/status-changes/00000000-0000-4000-8000-000000000901
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BookingChange'}
+              example: &bookingRejection
+                id: 00000000-0000-4000-8000-000000000901
+                old_status: PENDING
+                new_status: REJECTED
+                created_at: '2030-02-27T16:00:00+06:00'
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Отказ доступен только рентье этой заявки., content: *problemContent}
+        '404': {description: Заявка отсутствует или ресурс чужой., content: *problemContent}
+        '409': {description: Заявка уже изменилась или истекла., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/status-changes:
+    get:
+      operationId: listMyBookingChanges
+      summary: Прочитать историю своей заявки
+      tags: [bookings]
+      parameters: [*bookingId]
+      responses:
+        '200':
+          description: Записанные факты переходов и заселения, если оно уже зафиксировано.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, checked_in_at]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/BookingChange'}
+                  checked_in_at: {type: [string, 'null'], format: date-time}
+              example:
+                items: [*bookingRejection]
+                checked_in_at: null
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Заявка отсутствует или ресурс чужой., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/status-changes/{change_id}:
+    get:
+      operationId: getMyBookingChange
+      summary: Прочитать переход по адресу из Location
+      tags: [bookings]
+      parameters:
+        - *bookingId
+        - name: change_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000901
+      responses:
+        '200':
+          description: Записанный переход; доступен только участнику заявки.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BookingChange'}
+              example: *bookingRejection
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Переход не найден или ресурс чужой., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
 components:
   securitySchemes:
     accessToken:
@@ -735,6 +820,18 @@ components:
         district: {type: string}
         description: {type: string}
         possible_duplicate: {type: boolean}
+        created_at: {type: string, format: date-time}
+    BookingChange:
+      type: object
+      additionalProperties: false
+      required: [id, old_status, new_status, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        old_status:
+          anyOf:
+            - $ref: '#/components/schemas/BookingStatus'
+            - type: 'null'
+        new_status: {$ref: '#/components/schemas/BookingStatus'}
         created_at: {type: string, format: date-time}
     Problem:
       type: object
