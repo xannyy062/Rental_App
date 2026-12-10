@@ -10,11 +10,14 @@ services:
       DATABASE_URL: postgresql://rental:rental_demo@db:5432/rental_lr04_v1
       ENVIRONMENT: development
       LOCAL_PDF_WORKER_ENABLED: "true"
+      LOCAL_DEMO_CODE_SPOOL: /run/rental-demo-mails
       JWT_SIGNING_SECRET: ${JWT_SIGNING_SECRET:?Set JWT_SIGNING_SECRET for this local demo}
       AUTH_ALLOWED_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080"]'
     volumes:
       - ./alembic.ini:/app/alembic.ini:ro
       - ./migrations:/app/migrations:ro
+    tmpfs:
+      - /run/rental-demo-mails:uid=10001,gid=10001,mode=0700,size=16777216
     depends_on:
       db:
         condition: service_healthy

@@ -34,6 +34,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "upload-timeout": (408, "Photo upload timed out"),
     "validation": (422, "Request validation failed"),
     "idempotency-payload-mismatch": (422, "Idempotency key already used"),
+    "invalid-signing-code": (422, "Signing code is invalid"),
     "rate-limited": (429, "Too many requests"),
     "internal": (500, "Internal server error"),
     "unavailable": (503, "Service temporarily unavailable"),

@@ -21,6 +21,7 @@ from rental_app.bookings.v1_payments import (
     CancellationReasonRequiredError,
     TenantRequiredError,
 )
+from rental_app.contracts.signatures import CodeSecrets, ContractSignatures
 
 type Operation = Literal[
     "HOLD", "REFUND", "PAYOUT", "COMMISSION", "REVERSE_PAYOUT", "REVERSE_COMMISSION"
@@ -65,7 +66,9 @@ def to_operation(row: Record) -> PaymentOperation:
 
 
 def create_payment_router(
-    get_account_service: Callable[[], AccountService], connections: Connections
+    get_account_service: Callable[[], AccountService],
+    connections: Connections,
+    secrets: CodeSecrets,
 ) -> APIRouter:
     router = APIRouter(prefix="/v1/bookings", tags=["bookings"])
 
@@ -97,7 +100,9 @@ def create_payment_router(
         actor = await read_account(request, get_account_service())
         try:
             async with connections() as connection:
-                outcome = await BookingPayments(connection).pay(id, actor.id)
+                outcome = await BookingPayments(connection).pay(
+                    id, actor.id, ContractSignatures(connection, secrets).queue_initial_pair
+                )
         except BookingNotFoundError as exc:
             raise ApiProblemError("not-found") from exc
         except TenantRequiredError as exc:

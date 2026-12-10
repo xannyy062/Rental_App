@@ -1,5 +1,6 @@
 """Booking settlement transactions for the virtual demonstration ledger."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
@@ -172,7 +173,12 @@ class BookingPayments:
             row = await self.end_without_checkin(booking, "CANCELLED", instant, actor, reason)
             return SettlementResult(row)
 
-    async def pay(self, booking_id: UUID, actor: UUID) -> SettlementResult:
+    async def pay(
+        self,
+        booking_id: UUID,
+        actor: UUID,
+        on_paid: Callable[[Record, datetime], Awaitable[None]],
+    ) -> SettlementResult:
         async with self.connection.transaction():
             booking = await self.lock(booking_id, actor)
             if booking["tenant_id"] != actor:
@@ -217,4 +223,5 @@ class BookingPayments:
                 deadline,
             )
             await self.transition(booking, "PAID", instant, actor, None)
+            await on_paid(booking, instant)
             return SettlementResult(receipt)
