@@ -384,7 +384,7 @@ components:
     BookingStatus:
       type: string
       enum: [PENDING, CONFIRMED, PAID, SIGNED, COMPLETED, REJECTED, EXPIRED, CANCELLED]
-    BookingSummary:
+    BookingBase:
       type: object
       required: [id, listing_id, status, start_date, end_date, created_at]
       properties:
@@ -394,9 +394,14 @@ components:
         start_date: {type: string, format: date}
         end_date: {type: string, format: date}
         created_at: {type: string, format: date-time}
-    BookingDetails:
+    BookingSummary:
       allOf:
-        - $ref: '#/components/schemas/BookingSummary'
+        - $ref: '#/components/schemas/BookingBase'
+      unevaluatedProperties: false
+    BookingDetails:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/BookingBase'
         - type: object
           required: [total_price, currency, deadline_at, rental_type, rental_rules]
           properties:
