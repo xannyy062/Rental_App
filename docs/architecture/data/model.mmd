@@ -353,7 +353,7 @@ erDiagram
     listing_versions ||--o{ listing_amenities : includes
     amenities ||--o{ listing_amenities : describes
     listing_versions ||--o{ available_periods : offers
-    listing_versions ||--o{ moderation_decisions : reviewed_by
+    listing_versions ||--o| moderation_decisions : reviewed_by
     accounts ||--o{ moderation_decisions : decides
     listings ||--o{ bookings : requested_for
     listing_versions ||--o{ bookings : terms_from
