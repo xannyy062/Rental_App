@@ -634,3 +634,91 @@ def test_rejection_commits_expiration_or_releases_dates_with_known_history(
     assert client.get(fourth + "/contract", headers=tenant).status_code == 404
     events = client.get(fourth + "/status-changes", headers=tenant).json()["items"]
     assert [entry["new_status"] for entry in events] == ["PENDING"]
+
+
+def test_owner_inventory_visibility_and_amenities(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    dsn, client = accounts_client
+    listing_id = "00000000-0000-4000-8000-000000000101"
+    landlord = "00000000-0000-4000-8000-000000000002"
+    listing = f"/v1/listings/{listing_id}"
+    versions = f"/v1/accounts/me/listings/{listing_id}/versions"
+    inventory = "/v1/accounts/me/listings"
+    visibility = listing + "/visibility"
+
+    async def execute(statement: str, *args: object) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(statement, *args)
+        finally:
+            await connection.close()
+
+    def login(email: str) -> dict[str, str]:
+        result = client.post(
+            "/v1/auth/token", json={"email": email, "password": REGISTRATION["password"]}
+        )
+        assert result.status_code == 200
+        return {"Authorization": f"Bearer {result.json()['access_token']}"}
+
+    for fixture in ("seed-lr04-demo.sql", "seed-lr04-v1-catalog.sql"):
+        asyncio.run(execute((ROOT / "scripts" / fixture).read_text(encoding="utf-8")))
+    directory = client.get("/v1/amenities")
+    verify_contract("/v1/amenities", "GET", directory)
+    assert [item["code"] for item in directory.json()["items"]] == ["kitchen", "parking", "wifi"]
+
+    assert client.post("/v1/accounts", json=REGISTRATION).status_code == 201
+    asyncio.run(
+        execute(
+            """
+            UPDATE accounts SET email = 'landlord@example.net',
+                password_hash = (SELECT password_hash FROM accounts WHERE email = $2)
+            WHERE id = $1::uuid
+            """,
+            landlord,
+            REGISTRATION["email"],
+        )
+    )
+    owner, stranger = login("landlord@example.net"), login(REGISTRATION["email"])
+    assert client.get(inventory).status_code == 401
+    assert client.get(inventory, headers=owner, params={"limit": 0}).status_code == 422
+    page = client.get(inventory, headers=owner)
+    verify_contract(inventory, "GET", page)
+    assert [item["id"] for item in page.json()["items"]] == [listing_id]
+    assert client.get(inventory, headers=stranger).json()["items"] == []
+    assert client.get(versions, headers=stranger).status_code == 404
+    assert client.get(versions, headers=owner).json()["items"][0]["decision"] is None
+    assert client.post(visibility, headers=stranger, json={"action": "hide"}).status_code == 404
+
+    hidden = client.post(visibility, headers=owner, json={"action": "hide", "reason": "Ремонт"})
+    assert hidden.status_code == 200 and hidden.json()["visibility"] == "HIDDEN"
+    assert client.get(listing).status_code == 404
+    assert client.post(visibility, headers=owner, json={"action": "hide"}).status_code == 200
+    restored = client.post(visibility, headers=owner, json={"action": "restore"})
+    assert restored.status_code == 200 and restored.json()["visibility"] == "PUBLISHED"
+    assert client.get(listing).status_code == 200
+
+    asyncio.run(
+        execute(
+            "UPDATE listings SET moderator_hidden = true, visibility = 'HIDDEN' "
+            "WHERE id = $1::uuid",
+            listing_id,
+        )
+    )
+    assert client.post(visibility, headers=owner, json={"action": "restore"}).status_code == 409
+    assert client.get(listing).status_code == 404
+
+    async def verify_history() -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            rows = await connection.fetch(
+                "SELECT outcome,reason FROM listing_visibility_decisions ORDER BY created_at,id"
+            )
+            assert [tuple(row) for row in rows] == [("HIDE", "Ремонт"), ("RESTORE", None)]
+        finally:
+            await connection.close()
+
+    asyncio.run(verify_history())
+    asyncio.run(execute("UPDATE accounts SET status = 'BLOCKED' WHERE id = $1::uuid", landlord))
+    assert client.get(inventory, headers=owner).status_code == 403
+    assert client.post(visibility, headers=owner, json={"action": "hide"}).status_code == 403

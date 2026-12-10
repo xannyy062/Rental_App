@@ -28,6 +28,8 @@ TABLES = {
     "rental_agreements",
     "contract_versions",
     "pdf_generations",
+    "amenities",
+    "listing_visibility_decisions",
 }
 
 
