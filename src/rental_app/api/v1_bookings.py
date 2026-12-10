@@ -38,6 +38,7 @@ from rental_app.bookings.v1_history import (
     WrongBookingStateError,
 )
 from rental_app.bookings.v1_storage import PostgresBookingQueries
+from rental_app.contracts.postgres import PostgresContracts
 
 type BookingRole = Literal["tenant", "landlord"]
 
@@ -87,6 +88,20 @@ class BookingChange(BaseModel):
 class BookingChanges(BaseModel):
     items: list[BookingChange]
     checked_in_at: datetime | None
+
+
+class PdfProgress(BaseModel):
+    status: Literal["GENERATING", "READY", "FAILED"]
+    attempts: int
+
+
+class ContractMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    status: Literal["DRAFT", "SIGNED", "VOID"]
+    version_id: UUID
+    initial: PdfProgress
+    final: PdfProgress | None
 
 
 class BookingDetails(BookingSummary):
@@ -221,6 +236,50 @@ def create_v1_bookings_router(
             raise ApiProblemError("booking-state")
         response.headers["Location"] = f"/v1/bookings/{id}/status-changes/{outcome.row['id']}"
         return BookingChange.model_validate(dict(outcome.row))
+
+    @router.post("/{id}/confirmation", status_code=201)
+    async def confirm_booking(id: UUID, request: Request, response: Response) -> BookingChange:
+        actor = await read_account(request, get_account_service())
+        try:
+            async with connections() as connection:
+                outcome = await BookingHistory(connection).confirm(
+                    id, actor.id, PostgresContracts(connection).start_initial
+                )
+        except BookingNotFoundError:
+            raise ApiProblemError("not-found") from None
+        except LandlordRequiredError:
+            raise ApiProblemError("forbidden") from None
+        except WrongBookingStateError:
+            raise ApiProblemError("booking-state") from None
+        except (BookingStoreError, PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        if outcome.expired:
+            raise ApiProblemError("booking-state")
+        response.headers["Location"] = f"/v1/bookings/{id}/status-changes/{outcome.row['id']}"
+        return BookingChange.model_validate(dict(outcome.row))
+
+    @router.get("/{id}/contract")
+    async def read_contract(id: UUID, request: Request) -> ContractMetadata:
+        actor = await read_account(request, get_account_service())
+        try:
+            async with connections() as connection:
+                row = await PostgresContracts(connection).read(id, actor.id)
+        except (PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        if row is None:
+            raise ApiProblemError("not-found")
+        final_status = row["final_status"]
+        return ContractMetadata(
+            id=row["id"],
+            status=row["status"],
+            version_id=row["version_id"],
+            initial=PdfProgress(status=row["initial_status"], attempts=row["initial_attempts"]),
+            final=(
+                None
+                if final_status is None
+                else PdfProgress(status=final_status, attempts=row["final_attempts"])
+            ),
+        )
 
     @router.get("/{id}/status-changes")
     async def booking_history(id: UUID, request: Request) -> BookingChanges:
