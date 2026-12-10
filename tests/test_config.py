@@ -22,6 +22,7 @@ def test_settings_load_defaults_and_required_dsn_from_env_file() -> None:
     assert settings.port == 8080
     assert settings.log_level == "info"
     assert settings.environment == "development"
+    assert settings.booking_store == "memory"
     assert settings.app_version == "0.0.0-dev"
 
 
@@ -47,6 +48,7 @@ def test_settings_require_database_url() -> None:
         pytest.param("environment", "development", "development", id="development"),
         pytest.param("environment", "test", "test", id="test"),
         pytest.param("environment", "production", "production", id="production"),
+        pytest.param("booking_store", "postgres", "postgres", id="postgres-booking-store"),
         pytest.param("app_version", "1.2.3", "1.2.3", id="custom-version"),
     ],
 )
@@ -74,6 +76,7 @@ def test_settings_accept_supported_environment_values(
         pytest.param("port", "abc", "int_parsing", id="nonnumeric-port"),
         pytest.param("log_level", "trace", "literal_error", id="unknown-log-level"),
         pytest.param("environment", "staging", "literal_error", id="unknown-environment"),
+        pytest.param("booking_store", "redis", "literal_error", id="unknown-booking-store"),
     ],
 )
 def test_settings_reject_invalid_environment_values(

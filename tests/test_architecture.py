@@ -73,8 +73,6 @@ def boundary_reason(file: Path, target: str) -> str | None:
     if parts[0] != business:
         return "cross-module import requires an agreed public interface"
     allowed_layers = LAYERS[layer]
-    if file.as_posix() == "bookings/api/dependencies.py":
-        allowed_layers = allowed_layers | {"adapters"}
     if parts[1] not in allowed_layers:
         return f"layer may import only: {', '.join(sorted(allowed_layers))}"
     return None
@@ -289,7 +287,7 @@ def test_boundaries_resolves_imports(source: str, expected: list[str]) -> None:
 @pytest.mark.parametrize(
     ("file", "source", "reject"),
     [
-        ("api/dependencies.py", "from ..adapters import in_memory", False),
+        ("api/dependencies.py", "from ..adapters import in_memory", True),
         ("api/bookings.py", "from ..adapters import in_memory", True),
         ("services/service.py", "from .. import api", True),
         ("ports/__init__.py", "import sqlalchemy", True),

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     port: Annotated[int, Field(ge=1, le=65535)] = 8080
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     environment: Literal["development", "test", "production"] = "development"
+    booking_store: Literal["memory", "postgres"] = "memory"
     app_version: str = "0.0.0-dev"
 
 
