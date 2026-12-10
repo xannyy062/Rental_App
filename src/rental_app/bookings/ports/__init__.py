@@ -28,6 +28,10 @@ class DemoUserReader(Protocol):
     def exists(self, user_id: UUID) -> bool: ...
 
 
+class BookingStoreError(RuntimeError):
+    """Booking storage could not complete its operation."""
+
+
 class BookingStore(Protocol):
     def reserve(self, build_booking: Callable[[], Booking]) -> Booking:
         """Call the builder once inside the atomic operation, including its clock read.
