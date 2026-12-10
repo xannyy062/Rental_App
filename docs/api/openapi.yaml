@@ -1,0 +1,447 @@
+openapi: 3.1.0
+info:
+  title: Rental App API
+  version: 0.10.0-draft
+  description: Проект контракта ЛР 4Б. Первый срез охватывает аккаунты, сессии, создание и чтение заявок.
+servers:
+  - url: /
+    description: Локальный стенд разработки
+security:
+  - accessToken: []
+tags:
+  - name: bookings
+    description: Заявки на проживание
+  - name: accounts
+    description: Аккаунты и сессии
+paths:
+  /v1/bookings:
+    post:
+      operationId: createBooking
+      summary: Создать заявку на бронирование
+      description: >
+        Клиент выбирает объявление, тариф и полуинтервал дат по Омску.
+        Съёмщик определяется по токену. Сервер вычисляет цену, сохраняет заявку
+        PENDING и блокирует даты. Повтор с тем же ключом и запросом возвращает
+        ранее созданную заявку; ключ с другим запросом возвращает 422.
+      tags: [bookings]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Уникальный ключ намерения, отдельный для каждой заявки.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: demo-reservation-1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBooking'
+            example:
+              listing_id: 00000000-0000-4000-8000-000000000101
+              rental_type: daily
+              start_date: '2030-03-01'
+              end_date: '2030-03-03'
+      responses:
+        '201':
+          description: Заявка сохранена и даты заблокированы.
+          headers:
+            Location:
+              description: URI созданной заявки.
+              schema: {type: string, format: uri-reference}
+              example: /v1/bookings/00000000-0000-4000-8000-000000000701
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedBooking'
+              example: &bookingExample
+                id: 00000000-0000-4000-8000-000000000701
+                status: PENDING
+                start_date: '2030-03-01'
+                end_date: '2030-03-03'
+                total_price: '5001.00'
+                currency: RUB
+                deadline_at: '2030-02-28T15:00:00+06:00'
+        '200':
+          description: Успешный повтор; возвращается результат исходного запроса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedBooking'
+              example: *bookingExample
+        '400':
+          description: Запрос не является корректным JSON.
+          content: &problemContent
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Нет действительного access-токена.
+          headers:
+            WWW-Authenticate:
+              schema: {type: string}
+              example: Bearer
+          content: *problemContent
+        '403':
+          description: Заблокированный аккаунт или попытка брони своего жилья.
+          content: *problemContent
+        '404':
+          description: Нет доступного объявления.
+          content: *problemContent
+        '409':
+          description: Даты пересекаются с действующей блокировкой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: /problems/dates-unavailable
+                title: Даты уже заняты
+                status: 409
+                request_id: demo-request-1
+        '422':
+          description: Ошибка полей или тот же ключ с другим запросом.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                invalidDates:
+                  value:
+                    type: /problems/validation
+                    title: Запрос не прошёл проверку
+                    status: 422
+                    request_id: demo-request-2
+                    errors:
+                      - field: end_date
+                        code: invalid_period
+                reusedKey:
+                  value:
+                    type: /problems/idempotency-payload-mismatch
+                    title: Ключ уже использован для другого запроса
+                    status: 422
+                    request_id: demo-request-3
+        '500':
+          description: Непредвиденная ошибка без внутренних подробностей.
+          content: *problemContent
+        '503':
+          description: PostgreSQL или обязательные данные временно недоступны.
+          content: *problemContent
+    get:
+      operationId: listMyBookings
+      summary: Получить страницу своих заявок
+      description: >
+        Учитываются только заявки текущего участника. Стабильный порядок:
+        created_at DESC, id DESC. Курсор непрозрачен и относится к этим фильтрам.
+      tags: [bookings]
+      parameters:
+        - name: role
+          in: query
+          schema: {type: string, enum: [tenant, landlord]}
+          example: tenant
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/BookingStatus'}
+          example: PENDING
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+          example: 20
+        - name: cursor
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 256}
+          example: AJlrP93lEwT_kG7s
+      responses:
+        '200':
+          description: Свои заявки; пустой список допустим.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/BookingSummary'}
+                  next_cursor: {type: [string, 'null']}
+              example: {items: [], next_cursor: null}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '422': {description: Неверный фильтр или курсор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}:
+    get:
+      operationId: getMyBooking
+      summary: Получить одну свою заявку
+      description: >
+        Ресурс виден только рентье или съёмщику этой заявки. Полный адрес выдаётся
+        только после фактического подтверждения; статус сам по себе такого права не даёт.
+      tags: [bookings]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000701
+      responses:
+        '200':
+          description: Состояние и зафиксированные условия заявки.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BookingDetails'}
+              example:
+                id: 00000000-0000-4000-8000-000000000701
+                listing_id: 00000000-0000-4000-8000-000000000101
+                status: PENDING
+                rental_type: daily
+                rental_rules: Тихий час после 22:00
+                start_date: '2030-03-01'
+                end_date: '2030-03-03'
+                total_price: '5001.00'
+                currency: RUB
+                deadline_at: '2030-02-28T15:00:00+06:00'
+                created_at: '2030-02-27T15:00:00+06:00'
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Заявка отсутствует или не принадлежит вам., content: *problemContent}
+        '422': {description: Неверный формат ID., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/accounts:
+    post:
+      operationId: registerAccount
+      summary: Зарегистрировать пользователя
+      tags: [accounts]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, phone, display_name, password]
+              properties:
+                email: {type: string, format: email, maxLength: 254}
+                phone: {type: string, minLength: 3, maxLength: 32}
+                display_name: {type: string, minLength: 1, maxLength: 100}
+                password: {type: string, format: password, minLength: 12, maxLength: 128, writeOnly: true}
+            example:
+              email: tenant@example.test
+              phone: '+70000000001'
+              display_name: Демонстрационный пользователь
+              password: mock-passphrase-only
+      responses:
+        '201':
+          description: Аккаунт зарегистрирован, роль модератора не выдаётся.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/accounts/me
+          content: &accountContent
+            application/json:
+              schema: {$ref: '#/components/schemas/MyAccount'}
+              example:
+                id: 00000000-0000-4000-8000-000000000001
+                email: tenant@example.test
+                phone: '+70000000001'
+                display_name: Демонстрационный пользователь
+                status: ACTIVE
+                is_moderator: false
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '409': {description: Email уже зарегистрирован., content: *problemContent}
+        '422': {description: Невалидные поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/accounts/me:
+    get:
+      operationId: getMyAccount
+      summary: Получить собственный профиль
+      tags: [accounts]
+      responses:
+        '200': {description: Собственный профиль., content: *accountContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: У аккаунта нет доступа к операции., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/auth/token:
+    post:
+      operationId: issueAccessToken
+      summary: Войти и получить доступ
+      tags: [accounts]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: {type: string, format: email, maxLength: 254}
+                password: {type: string, format: password, maxLength: 128, writeOnly: true}
+            example: {email: tenant@example.test, password: mock-passphrase-only}
+      responses:
+        '200': &tokenResponse
+          description: Access на 15 минут; refresh в отдельной cookie на 7 дней.
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+              example: rental_refresh=mock; Path=/v1/auth; Secure; HttpOnly; SameSite=Strict; Max-Age=604800
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessToken'}
+              example: {access_token: mock-token-not-valid, token_type: Bearer, expires_in: 900}
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Неверные учётные данные., content: *problemContent}
+        '422': {description: Невалидные поля., content: *problemContent}
+        '429': &authRateLimit
+          description: Превышен лимит обращений.
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+              example: 30
+          content: *problemContent
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/auth/refresh:
+    post:
+      operationId: refreshAccessToken
+      summary: Обновить доступ и ротировать refresh
+      tags: [accounts]
+      security:
+        - refreshCookie: []
+      parameters:
+        - &originParameter
+          name: Origin
+          in: header
+          required: true
+          description: Разрешённый источник cookie-запроса.
+          schema: {type: string, format: uri}
+          example: https://rental.example.test
+      responses:
+        '200': *tokenResponse
+        '401': {description: Нет действительного refresh-токена., content: *problemContent}
+        '403': {description: Источник cookie-запроса не разрешён., content: *problemContent}
+        '429': *authRateLimit
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/auth/session:
+    delete:
+      operationId: revokeMySession
+      summary: Отозвать собственный refresh при выходе
+      tags: [accounts]
+      security:
+        - refreshCookie: []
+      parameters: [*originParameter]
+      responses:
+        '204':
+          description: Refresh отозван, access истечёт в конце своего срока.
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+              example: rental_refresh=; Path=/v1/auth; Secure; HttpOnly; SameSite=Strict; Max-Age=0
+        '401': {description: Нет действительного refresh-токена., content: *problemContent}
+        '403': {description: Источник cookie-запроса не разрешён., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: rental_refresh
+  schemas:
+    UUID:
+      type: string
+      format: uuid
+    CreateBooking:
+      type: object
+      additionalProperties: false
+      required: [listing_id, rental_type, start_date, end_date]
+      properties:
+        listing_id: {$ref: '#/components/schemas/UUID'}
+        rental_type: {type: string, enum: [daily, monthly]}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+    CreatedBooking:
+      type: object
+      additionalProperties: false
+      required: [id, status, start_date, end_date, total_price, currency, deadline_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        status: {type: string, const: PENDING}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        total_price: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
+        currency: {type: string, const: RUB}
+        deadline_at: {type: string, format: date-time}
+    BookingStatus:
+      type: string
+      enum: [PENDING, CONFIRMED, PAID, SIGNED, COMPLETED, REJECTED, EXPIRED, CANCELLED]
+    BookingSummary:
+      type: object
+      required: [id, listing_id, status, start_date, end_date, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        listing_id: {$ref: '#/components/schemas/UUID'}
+        status: {$ref: '#/components/schemas/BookingStatus'}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        created_at: {type: string, format: date-time}
+    BookingDetails:
+      allOf:
+        - $ref: '#/components/schemas/BookingSummary'
+        - type: object
+          required: [total_price, currency, deadline_at, rental_type, rental_rules]
+          properties:
+            total_price: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
+            currency: {type: string, const: RUB}
+            deadline_at: {type: string, format: date-time}
+            rental_type: {type: string, enum: [daily, monthly]}
+            rental_rules: {type: string}
+            private_address: {type: string}
+    MyAccount:
+      type: object
+      additionalProperties: false
+      required: [id, email, phone, display_name, status, is_moderator]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        email: {type: string, format: email}
+        phone: {type: string}
+        display_name: {type: string}
+        status: {type: string, enum: [ACTIVE, BLOCKED]}
+        is_moderator: {type: boolean}
+    AccessToken:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: {type: string}
+        token_type: {type: string, const: Bearer}
+        expires_in: {type: integer, const: 900}
+    Problem:
+      type: object
+      description: Единая ошибка RFC 9457, без секретов или внутренних деталей.
+      required: [type, title, status, request_id]
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {type: integer, minimum: 400, maximum: 599}
+        detail: {type: string}
+        instance: {type: string, format: uri-reference}
+        request_id: {type: string, minLength: 1}
+        errors:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, code]
+            properties:
+              field: {type: string}
+              code: {type: string}
