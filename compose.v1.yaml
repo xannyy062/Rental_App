@@ -1,0 +1,36 @@
+name: rental-lr04-v1
+
+services:
+  api:
+    build:
+      context: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATABASE_URL: postgresql://rental:rental_demo@db:5432/rental_lr04_v1
+      ENVIRONMENT: development
+      JWT_SIGNING_SECRET: ${JWT_SIGNING_SECRET:?Set JWT_SIGNING_SECRET for this local demo}
+      AUTH_ALLOWED_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080"]'
+    volumes:
+      - ./alembic.ini:/app/alembic.ini:ro
+      - ./migrations:/app/migrations:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  db:
+    extends:
+      file: compose.yaml
+      service: db
+    environment:
+      POSTGRES_DB: rental_lr04_v1
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rental", "-d", "rental_lr04_v1"]
+
+volumes:
+  pgdata:

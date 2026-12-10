@@ -1,0 +1,281 @@
+"""Public catalog and authenticated moderation HTTP resources."""
+
+import json
+from collections.abc import Callable
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated, Literal
+from uuid import UUID
+
+from asyncpg import InterfaceError, PostgresError, Record
+from fastapi import APIRouter, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, StringConstraints
+
+from rental_app.accounts.api import read_account
+from rental_app.accounts.service import AccountService
+from rental_app.api.cursors import Cursors
+from rental_app.api.problems import ApiProblemError
+from rental_app.bookings.domain.values import RentalType
+from rental_app.bookings.v1_booking import Connections
+from rental_app.catalog.policy import AlreadyDecidedError, ModeratorRequiredError
+from rental_app.catalog.postgres import (
+    CatalogPostgres,
+    MissingListingVersionError,
+    Search,
+)
+
+type Outcome = Literal["APPROVED", "REJECTED", "CHANGES_REQUESTED"]
+type Limit = Annotated[int, Query(ge=1, le=100)]
+type Cursor = Annotated[str | None, Query(min_length=1, max_length=256)]
+type Rate = Annotated[str | None, Query(pattern=r"^[0-9]{1,12}\.[0-9]{2}$")]
+
+
+class Tariff(BaseModel):
+    type: RentalType
+    rate: str
+    currency: Literal["RUB"]
+
+
+class PublicListing(BaseModel):
+    id: UUID
+    address: str
+    district: str
+    rooms: int
+    description: str
+    rules: str
+    latitude: float | None
+    longitude: float | None
+    tariffs: list[Tariff]
+
+
+class PublicListingDetails(PublicListing):
+    photo_ids: list[UUID]
+    amenity_codes: list[str]
+
+
+class CatalogPage(BaseModel):
+    items: list[PublicListing]
+    next_cursor: str | None
+
+
+class AvailablePeriod(BaseModel):
+    start_date: date
+    end_date: date
+
+
+class Availability(BaseModel):
+    periods: list[AvailablePeriod]
+
+
+class Candidate(BaseModel):
+    id: UUID
+    listing_id: UUID
+    district: str
+    description: str
+    possible_duplicate: bool
+    photo_ids: list[UUID]
+    created_at: datetime
+
+
+class QueuePage(BaseModel):
+    items: list[Candidate]
+    next_cursor: str | None
+
+
+class DecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outcome: Outcome
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
+
+
+class DecisionReply(BaseModel):
+    id: UUID
+    outcome: Outcome
+    created_at: datetime
+
+
+class DecisionDetails(DecisionReply):
+    reason: str | None
+
+
+def public_listing(row: Record) -> PublicListing:
+    return PublicListing.model_validate(
+        {
+            "id": row["id"],
+            "address": row["public_address"],
+            "district": row["district"],
+            "rooms": row["rooms"],
+            "description": row["description"],
+            "rules": row["rules"],
+            "latitude": row["latitude"],
+            "longitude": row["longitude"],
+            "tariffs": json.loads(row["tariffs"]) if row["tariffs"] else [],
+        }
+    )
+
+
+def validate_range(start: date | None, end: date | None) -> None:
+    if (start is None) != (end is None) or (
+        start is not None and end is not None and not 1 <= (end - start).days <= 366
+    ):
+        raise ApiProblemError(
+            "validation", errors=[{"field": "query.end_date", "code": "invalid_period"}]
+        )
+
+
+def create_catalog_router(
+    get_account_service: Callable[[], AccountService], connections: Connections, secret: str
+) -> APIRouter:
+    router = APIRouter(prefix="/v1", tags=["catalog"])
+    cursors = Cursors(secret)
+
+    @router.get("/listings")
+    async def find_listings(
+        district: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+        rooms: Annotated[int | None, Query(ge=1, le=100)] = None,
+        rental_type: RentalType | None = None,
+        min_rate: Rate = None,
+        max_rate: Rate = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        limit: Limit = 20,
+        cursor: Cursor = None,
+    ) -> CatalogPage:
+        validate_range(start_date, end_date)
+        minimum = None if min_rate is None else Decimal(min_rate)
+        maximum = None if max_rate is None else Decimal(max_rate)
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ApiProblemError(
+                "validation", errors=[{"field": "query.max_rate", "code": "invalid_price_range"}]
+            )
+        search = Search(district, rooms, rental_type, minimum, maximum, start_date, end_date)
+        scope = f"catalog:{search!r}"
+        position = None if cursor is None else cursors.read(scope, cursor)
+        try:
+            async with connections() as connection:
+                rows = await CatalogPostgres(connection).find(search, position, limit + 1)
+        except (PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        page = rows[:limit]
+        following = (
+            cursors.issue(scope, page[-1]["created_at"], page[-1]["id"])
+            if len(rows) > limit
+            else None
+        )
+        return CatalogPage(items=[public_listing(row) for row in page], next_cursor=following)
+
+    @router.get("/listings/{id}")
+    async def get_listing(id: UUID) -> PublicListingDetails:
+        try:
+            async with connections() as connection:
+                row = await CatalogPostgres(connection).public(id)
+        except (PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        if row is None:
+            raise ApiProblemError("not-found")
+        return PublicListingDetails(
+            **public_listing(row).model_dump(),
+            photo_ids=row["photo_ids"],
+            amenity_codes=row["amenity_codes"],
+        )
+
+    @router.get("/listings/{id}/photos/{photo_id}")
+    async def get_public_photo(id: UUID, photo_id: UUID) -> Response:
+        try:
+            async with connections() as connection:
+                data = await CatalogPostgres(connection).public_photo(id, photo_id)
+        except (PostgresError, InterfaceError, OSError, TimeoutError) as exc:
+            raise ApiProblemError("unavailable") from exc
+        if data is None:
+            raise ApiProblemError("not-found")
+        return Response(data, media_type="image/jpeg")
+
+    @router.get("/listings/{id}/availability")
+    async def get_availability(id: UUID, start_date: date, end_date: date) -> Availability:
+        validate_range(start_date, end_date)
+        try:
+            async with (
+                connections() as connection,
+                connection.transaction(isolation="repeatable_read", readonly=True),
+            ):
+                catalog = CatalogPostgres(connection)
+                if await catalog.public(id) is None:
+                    raise ApiProblemError("not-found")
+                periods = await catalog.free(id, start_date, end_date)
+        except (PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        return Availability(
+            periods=[
+                AvailablePeriod(start_date=r["range_start"], end_date=r["range_end"])
+                for r in periods
+            ]
+        )
+
+    @router.get("/moderation/listing-versions")
+    async def moderation_queue(
+        request: Request, limit: Limit = 20, cursor: Cursor = None
+    ) -> QueuePage:
+        actor = await read_account(request, get_account_service())
+        if not actor.is_moderator or actor.status != "ACTIVE":
+            raise ApiProblemError("forbidden")
+        scope = f"moderation:{actor.id}"
+        position = None if cursor is None else cursors.read(scope, cursor)
+        try:
+            async with connections() as connection:
+                rows = await CatalogPostgres(connection).pending(position, limit + 1)
+        except (PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        candidates = [Candidate.model_validate(dict(row)) for row in rows[:limit]]
+        following = (
+            cursors.issue(scope, candidates[-1].created_at, candidates[-1].id)
+            if len(rows) > limit
+            else None
+        )
+        return QueuePage(items=candidates, next_cursor=following)
+
+    @router.post("/listings/{id}/versions/{version_id}/moderation-decisions", status_code=201)
+    async def decide(
+        id: UUID, version_id: UUID, data: DecisionRequest, request: Request, response: Response
+    ) -> DecisionReply:
+        actor = await read_account(request, get_account_service())
+        if not actor.is_moderator or actor.status != "ACTIVE":
+            raise ApiProblemError("forbidden")
+        if data.outcome != "APPROVED" and not data.reason:
+            raise ApiProblemError(
+                "validation", errors=[{"field": "body.reason", "code": "reason_required"}]
+            )
+        try:
+            async with connections() as connection:
+                row = await CatalogPostgres(connection).decide(
+                    id, version_id, actor.id, data.outcome, data.reason or None
+                )
+        except ModeratorRequiredError:
+            raise ApiProblemError("forbidden") from None
+        except MissingListingVersionError:
+            raise ApiProblemError("not-found") from None
+        except AlreadyDecidedError:
+            raise ApiProblemError("already-decided") from None
+        except (PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        response.headers["Location"] = (
+            f"/v1/listings/{id}/versions/{version_id}/moderation-decisions/{row['id']}"
+        )
+        return DecisionReply(id=row["id"], outcome=row["outcome"], created_at=row["created_at"])
+
+    @router.get("/listings/{id}/versions/{version_id}/moderation-decisions/{decision_id}")
+    async def read_decision(
+        id: UUID, version_id: UUID, decision_id: UUID, request: Request
+    ) -> DecisionDetails:
+        actor = await read_account(request, get_account_service())
+        try:
+            async with connections() as connection:
+                row = await CatalogPostgres(connection).decision(
+                    id, version_id, decision_id, actor.id
+                )
+        except (PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        if row is None:
+            raise ApiProblemError("not-found")
+        return DecisionDetails.model_validate(dict(row))
+
+    return router
