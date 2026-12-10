@@ -1208,6 +1208,122 @@ paths:
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
 
+  /v1/bookings/{id}/contract/signature-codes:
+    post:
+      operationId: reissueSignatureCode
+      summary: Поставить в очередь новый код только для текущей стороны
+      tags: [bookings]
+      parameters: [*bookingId]
+      responses:
+        '202':
+          description: Код поставлен в очередь. Значение кода в ответе отсутствует.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [delivery]
+                properties:
+                  delivery: {const: QUEUED}
+              example: {delivery: QUEUED}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Сделка недоступна участнику., content: *problemContent}
+        '409': {description: Подписание недоступно или эта сторона уже подписала., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '429':
+          description: Не прошли 60 секунд или достигнут предел выдач за час.
+          headers:
+            Retry-After:
+              schema: {type: string}
+              example: '60'
+          content: *problemContent
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/contract/signatures:
+    post:
+      operationId: recordContractSignature
+      summary: Подписать текущую версию одноразовым кодом своей стороны
+      tags: [bookings]
+      parameters: [*bookingId]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version_id, code]
+              properties:
+                version_id: {$ref: '#/components/schemas/UUID'}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+            example: {version_id: 00000000-0000-4000-8000-000000000701, code: '012345'}
+      responses:
+        '201':
+          description: Неизменяемая отметка стороны. После двух подписей создаётся задание FINAL.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/bookings/00000000-0000-4000-8000-000000000501/contract/signatures/00000000-0000-4000-8000-000000000799
+          content: &signatureReceiptContent
+            application/json:
+              schema: {$ref: '#/components/schemas/SignatureReceipt'}
+              example:
+                id: 00000000-0000-4000-8000-000000000799
+                side: tenant
+                signed_at: '2032-01-09T15:00:00+06:00'
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Сделка недоступна участнику., content: *problemContent}
+        '409': {description: Подпись повторная либо код истёк или состояние не подходит., content: *problemContent}
+        '422': {description: Код неверен либо формат запроса некорректен., content: *problemContent}
+        '429': {description: Исчерпан лимит попыток текущего кода., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+    get:
+      operationId: listContractSignatures
+      summary: Прочитать отметки сторон без кодов и персональных данных
+      tags: [bookings]
+      parameters: [*bookingId]
+      responses:
+        '200':
+          description: Состояние подписей текущей версии договора.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [version_id, items]
+                properties:
+                  version_id: {$ref: '#/components/schemas/UUID'}
+                  items:
+                    type: array
+                    maxItems: 2
+                    items: {$ref: '#/components/schemas/SignatureReceipt'}
+              example: {version_id: 00000000-0000-4000-8000-000000000701, items: []}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Сделка недоступна участнику., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/contract/signatures/{signature_id}:
+    get:
+      operationId: getContractSignature
+      summary: Прочитать отдельную сохранённую отметку по Location
+      tags: [bookings]
+      parameters:
+        - *bookingId
+        - name: signature_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000799
+      responses:
+        '200': {description: Отметка без кода и личных полей., content: *signatureReceiptContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Отметка или сделка недоступна., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/amenities:
     get:
       operationId: listAmenities
@@ -1872,6 +1988,14 @@ components:
           type: array
           items: {$ref: '#/components/schemas/UUID'}
         created_at: {type: string, format: date-time}
+    SignatureReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, side, signed_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        side: {enum: [tenant, landlord]}
+        signed_at: {type: string, format: date-time}
     PaymentOperation:
       type: object
       additionalProperties: false
