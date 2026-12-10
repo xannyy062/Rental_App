@@ -405,3 +405,146 @@ def test_status_history_expansion_backfills_only_verified_pending_facts(
         asyncio.run(verify(pending, confirmed, expanded=True))
     finally:
         command.downgrade(config, "base")
+
+
+def test_canonical_address_expand_and_backfill(migration_database: tuple[str, Config]) -> None:
+    dsn, config = migration_database
+
+    async def seed_before_expand() -> UUID:
+        conn = await asyncpg.connect(dsn)
+        try:
+            landlord = await insert_account(conn)
+            await conn.execute(
+                """
+                INSERT INTO rental_units
+                    (id,landlord_id,city,street,building,apartment,normalized_address)
+                SELECT gen_random_uuid(),$1,'Омск','Учебная','17',n::text,
+                    'omsk|учебная|17|' || n::text
+                FROM generate_series(1, 12000) n
+                """,
+                landlord,
+            )
+            return landlord
+        finally:
+            await conn.close()
+
+    async def verify_after_expand(landlord: UUID) -> UUID:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM rental_units WHERE canonical_address IS NULL"
+                )
+                == 12000
+            )
+            old_id = uuid4()
+            await conn.execute(
+                """
+                INSERT INTO rental_units
+                    (id,landlord_id,city,street,building,apartment,normalized_address)
+                VALUES ($1,$2,'Омск','Учебная','17','12001','omsk|учебная|17|12001')
+                """,
+                old_id,
+                landlord,
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT canonical_address FROM rental_units WHERE id=$1", old_id
+                )
+                == "omsk|учебная|17|12001"
+            )
+            await conn.execute(
+                "UPDATE rental_units SET normalized_address='omsk|учебная|17|12002' WHERE id=$1",
+                old_id,
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT canonical_address FROM rental_units WHERE id=$1", old_id
+                )
+                == "omsk|учебная|17|12002"
+            )
+            return old_id
+        finally:
+            await conn.close()
+
+    async def verify_after_backfill(landlord: UUID, old_id: UUID) -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM rental_units WHERE canonical_address = normalized_address"
+                )
+                == 12001
+            )
+            assert await conn.fetchval(
+                "SELECT to_regclass('public.rental_units_canonical_address_unique') IS NOT NULL"
+            )
+            # A still-deployed old writer works after validation, when it omits the v2 key.
+            now_id = uuid4()
+            await conn.execute(
+                """
+                INSERT INTO rental_units
+                    (id,landlord_id,city,street,building,apartment,normalized_address)
+                VALUES ($1,$2,'Омск','Учебная','17','12003','omsk|учебная|17|12003')
+                """,
+                now_id,
+                landlord,
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT canonical_address FROM rental_units WHERE id=$1", now_id
+                )
+                == "omsk|учебная|17|12003"
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT normalized_address FROM rental_units WHERE id=$1", old_id
+                )
+                == "omsk|учебная|17|12002"
+            )
+            await conn.execute("DELETE FROM rental_units WHERE id=$1", now_id)
+        finally:
+            await conn.close()
+
+    async def verify_restored_legacy(landlord: UUID) -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM rental_units WHERE landlord_id=$1", landlord
+                )
+                == 12001
+            )
+            assert (
+                await conn.fetchval(
+                    """
+                SELECT count(*) FROM information_schema.columns
+                WHERE table_name='rental_units' AND column_name='canonical_address'
+                """
+                )
+                == 0
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM rental_units "
+                    "WHERE normalized_address='omsk|учебная|17|12002'"
+                )
+                == 1
+            )
+        finally:
+            await conn.close()
+
+    command.upgrade(config, "0016")
+    try:
+        landlord = asyncio.run(seed_before_expand())
+        command.upgrade(config, "0017")
+        old_id = asyncio.run(verify_after_expand(landlord))
+        command.upgrade(config, "0018")
+        asyncio.run(verify_after_backfill(landlord, old_id))
+        command.downgrade(config, "0017")
+        command.upgrade(config, "0018")
+        asyncio.run(verify_after_backfill(landlord, old_id))
+        command.downgrade(config, "0016")
+        asyncio.run(verify_restored_legacy(landlord))
+    finally:
+        command.downgrade(config, "base")
