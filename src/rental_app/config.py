@@ -1,7 +1,8 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, PostgresDsn
+from pydantic import Field, PostgresDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,37 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"] = "development"
     booking_store: Literal["memory", "postgres"] = "memory"
     app_version: str = "0.0.0-dev"
+    jwt_signing_secret: SecretStr | None = None
+    local_pdf_worker_enabled: bool = False
+    local_pdf_font_path: Path | None = None
+    auth_allowed_origins: tuple[str, ...] = ("http://localhost:8080",)
+
+    @field_validator("jwt_signing_secret")
+    @classmethod
+    def validate_jwt_secret(cls, secret: SecretStr | None) -> SecretStr | None:
+        if secret is not None and len(secret.get_secret_value().encode()) < 32:
+            raise ValueError("JWT signing secret must be at least 32 bytes")
+        return secret
+
+    @field_validator("auth_allowed_origins")
+    @classmethod
+    def validate_auth_origins(cls, origins: tuple[str, ...]) -> tuple[str, ...]:
+        from urllib.parse import urlsplit
+
+        for origin in origins:
+            split = urlsplit(origin)
+            if (
+                split.scheme not in {"https", "http"}
+                or not split.hostname
+                or split.username
+                or split.password
+                or split.path
+                or split.query
+                or split.fragment
+                or "*" in origin
+            ):
+                raise ValueError("Authentication origins must be explicit HTTP(S) origins")
+        return origins
 
 
 @lru_cache
