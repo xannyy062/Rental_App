@@ -34,6 +34,10 @@ TABLES = {
     "listing_photos",
     "listing_amenities",
     "payment_operations",
+    "reviews",
+    "conversations",
+    "conversation_messages",
+    "in_app_notifications",
 }
 
 

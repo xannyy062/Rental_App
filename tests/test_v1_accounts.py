@@ -913,3 +913,138 @@ def test_listing_submissions_hide_until_moderated(
     assert client.get(public_photo).status_code == 404
     assert client.get(old_version, headers=owner).json()["moderation_status"] == "APPROVED"
     assert client.get(changed.headers["Location"], headers=owner).json() == changed.json()
+
+
+def test_public_review_rating_is_computed_from_completed_bookings(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    dsn, client = accounts_client
+    listing_id = "00000000-0000-4000-8000-000000000101"
+    landlord_id = "00000000-0000-4000-8000-000000000002"
+
+    async def execute(sql: str, *args: object) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(sql, *args)
+        finally:
+            await connection.close()
+
+    def login(email: str) -> dict[str, str]:
+        result = client.post(
+            "/v1/auth/token", json={"email": email, "password": REGISTRATION["password"]}
+        )
+        assert result.status_code == 200
+        return {"Authorization": f"Bearer {result.json()['access_token']}"}
+
+    def register(email: str) -> tuple[str, dict[str, str]]:
+        created = client.post("/v1/accounts", json={**REGISTRATION, "email": email})
+        assert created.status_code == 201
+        return created.json()["id"], login(email)
+
+    asyncio.run(execute((ROOT / "scripts" / "seed-lr04-demo.sql").read_text(encoding="utf-8")))
+    renter_email = "review-renter@example.net"
+    renter_id, renter = register(renter_email)
+    other_id, other = register("review-stranger@example.net")
+    asyncio.run(
+        execute(
+            """
+            UPDATE accounts SET email = 'review-landlord@example.net', password_hash = (
+                SELECT password_hash FROM accounts WHERE email = $2
+            ) WHERE id = $1
+            """,
+            landlord_id,
+            renter_email,
+        )
+    )
+    landlord = login("review-landlord@example.net")
+    profile = f"/v1/accounts/{landlord_id}/reviews"
+    assert client.get(profile).json() == {
+        "items": [],
+        "next_cursor": None,
+        "average_rating": None,
+        "review_count": 0,
+    }
+    assert client.get(f"/v1/accounts/{uuid4()}/reviews").status_code == 404
+
+    def book(key: str, start: str, end: str) -> str:
+        result = client.post(
+            "/v1/bookings",
+            headers={**renter, "Idempotency-Key": key},
+            json={
+                "listing_id": listing_id,
+                "rental_type": "daily",
+                "start_date": start,
+                "end_date": end,
+            },
+        )
+        assert result.status_code == 201
+        return result.json()["id"]
+
+    first_id = book("review-first", "2032-01-15", "2032-01-17")
+    second_id = book("review-second", "2032-01-18", "2032-01-20")
+    first = f"/v1/bookings/{first_id}/reviews"
+    second = f"/v1/bookings/{second_id}/reviews"
+    assert client.post(first, json={"rating": 5}).status_code == 401
+    assert client.post(first, headers=renter, json={"rating": 5}).status_code == 409
+    assert client.post(first, headers=other, json={"rating": 5}).status_code == 404
+    for invalid in (
+        {"rating": "5"},
+        {"rating": True},
+        {"rating": 0},
+        {"rating": 6},
+        {"rating": 5, "body": "   "},
+        {"rating": 5, "recipient_id": other_id},
+    ):
+        assert client.post(first, headers=renter, json=invalid).status_code == 422
+
+    # A disposable fixture reaches COMPLETED; the scheduled lifecycle is a separate slice.
+    asyncio.run(
+        execute(
+            "UPDATE bookings SET status = 'COMPLETED' WHERE id = ANY($1::uuid[])",
+            [first_id, second_id],
+        )
+    )
+
+    def submit_review() -> Response:
+        return client.post(first, headers=renter, json={"rating": 5, "body": "  Описание верное. "})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = [work.result() for work in (pool.submit(submit_review), pool.submit(submit_review))]
+    created, conflict = sorted((a, b), key=lambda response: response.status_code)
+    assert created.status_code == 201
+    verify_contract("/v1/bookings/{id}/reviews", "POST", created, identifier=first_id)
+    assert conflict.status_code == 409
+    assert conflict.json()["type"] == "/problems/review-exists"
+    review = created.json()
+    assert set(review) == {"id", "rating", "body", "created_at"}
+    assert review["body"] == "Описание верное."
+    assert created.headers["Location"] == f"{profile}/{review['id']}"
+    assert client.get(created.headers["Location"]).json() == review
+    assert client.get(f"/v1/accounts/{other_id}/reviews/{review['id']}").status_code == 404
+
+    reciprocal = client.post(first, headers=landlord, json={"rating": 4})
+    assert reciprocal.status_code == 201
+    assert reciprocal.headers["Location"].startswith(f"/v1/accounts/{renter_id}/reviews/")
+    assert reciprocal.json()["body"] is None
+    assert client.get(f"/v1/accounts/{renter_id}/reviews").json()["average_rating"] == 4
+
+    asyncio.run(execute("UPDATE accounts SET status = 'BLOCKED' WHERE id = $1", renter_id))
+    assert client.post(second, headers=renter, json={"rating": 3}).status_code == 403
+    asyncio.run(execute("UPDATE accounts SET status = 'ACTIVE' WHERE id = $1", renter_id))
+    next_review = client.post(second, headers=renter, json={"rating": 2})
+    assert next_review.status_code == 201
+    page = client.get(profile, params={"limit": 1})
+    verify_contract("/v1/accounts/{id}/reviews", "GET", page, identifier=landlord_id)
+    assert page.json()["items"] == [next_review.json()]
+    assert page.json()["average_rating"] == 3.5
+    assert page.json()["review_count"] == 2
+    cursor = page.json()["next_cursor"]
+    continued = client.get(profile, params={"limit": 1, "cursor": cursor}).json()
+    assert continued["items"] == [review]
+    assert continued["average_rating"] == 3.5
+    assert continued["next_cursor"] is None
+    assert (
+        client.get(f"/v1/accounts/{other_id}/reviews", params={"cursor": cursor}).status_code == 422
+    )
