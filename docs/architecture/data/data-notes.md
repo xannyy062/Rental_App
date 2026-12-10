@@ -48,3 +48,25 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\check-lr
 теста миграции пропускаются. Сценарий подтверждает ограничение на уровне
 PostgreSQL. Для полной проверки NFR-08 нужны 20 конкурентных запросов через
 приложение с PostgreSQL-хранилищем.
+
+## Как проверить SQL-адаптер бронирований
+
+Запустите из корня репозитория при работающем Docker в режиме
+Linux-контейнеров. В Windows подключите `tzdata` для часового пояса Омска.
+
+```powershell
+$env:RUN_POSTGRES_TESTS = '1'
+uv run --locked --with tzdata pytest -q tests/test_postgres_booking_store.py
+Remove-Item Env:RUN_POSTGRES_TESTS
+```
+
+В Bash выполните `RUN_POSTGRES_TESTS=1 uv run --locked pytest -q tests/test_postgres_booking_store.py`.
+Testcontainers запускает отдельный PostgreSQL 17.12, накатывает миграции Alembic
+и удаляет контейнер после прогона. Без `RUN_POSTGRES_TESTS=1` тесты адаптера
+пропускаются.
+
+`BookingStore.reserve` вызывается из рабочего потока. Адаптер принимает
+соединение asyncpg и его работающий цикл событий. При активной внешней
+транзакции запись пары защищена точкой сохранения. Владелец внешней транзакции
+решает, фиксировать ли её. При самостоятельном вызове обе записи фиксируются
+до возврата из `reserve`.
