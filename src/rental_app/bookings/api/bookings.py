@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
@@ -15,6 +16,7 @@ from rental_app.bookings.domain.errors import (
     InvalidTariffError,
     PermissionDenied,
 )
+from rental_app.bookings.domain.models import Booking
 from rental_app.bookings.domain.rules import OMSK
 from rental_app.bookings.domain.values import RentalType
 from rental_app.bookings.services.booking_service import (
@@ -46,7 +48,10 @@ class BookingResponse(BaseModel, frozen=True):
     deadline_at: datetime
 
 
-def create_bookings_router(service: BookingService) -> APIRouter:
+type BookingOperation = Callable[[BookingService], Booking]
+
+
+def create_bookings_router(execute: Callable[[BookingOperation], Awaitable[Booking]]) -> APIRouter:
     router = APIRouter(tags=["bookings"])
 
     @router.post(
@@ -69,12 +74,14 @@ def create_bookings_router(service: BookingService) -> APIRouter:
             raise HTTPException(422, "Invalid booking request") from None
 
         try:
-            booking = service.create_request(
-                tenant_id=data.tenant_id,
-                listing_id=data.listing_id,
-                start_date=data.start_date,
-                end_date=data.end_date,
-                rental_type=data.rental_type,
+            booking = await execute(
+                lambda service: service.create_request(
+                    tenant_id=data.tenant_id,
+                    listing_id=data.listing_id,
+                    start_date=data.start_date,
+                    end_date=data.end_date,
+                    rental_type=data.rental_type,
+                )
             )
         except UnknownDemoTenantError:
             raise HTTPException(401, "Invalid demo tenant") from None

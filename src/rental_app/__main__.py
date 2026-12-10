@@ -12,6 +12,7 @@ FIELD_MESSAGES = {
     "port": "expected an integer from 1 to 65535",
     "log_level": "expected debug, info, warning or error",
     "environment": "expected development, test or production",
+    "booking_store": "expected memory or postgres",
     "app_version": "expected a string",
 }
 
