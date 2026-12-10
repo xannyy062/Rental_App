@@ -1,0 +1,636 @@
+"""HTTP account/session checks against a disposable migrated PostgreSQL."""
+
+import asyncio
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+import asyncpg
+import jwt
+import pytest
+import schemathesis
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from httpx import Response
+from hypothesis import given, settings
+from pydantic import SecretStr
+from schemathesis import checks
+from sqlalchemy.engine import make_url
+
+from rental_app.app import create_app
+from rental_app.config import Settings
+
+ROOT = Path(__file__).resolve().parents[1]
+SIGNING_SECRET = SecretStr("integration-only-secret-" * 3)
+ORIGIN = "https://rental.example.net"
+REGISTRATION = {
+    "email": "alice@example.net",
+    "phone": "+70000000001",
+    "display_name": "Alice",
+    "password": "test-key-not-a-real-password",
+}
+
+CONTRACT = schemathesis.openapi.from_path(ROOT / "docs" / "api" / "openapi.yaml")
+RESPONSE_CHECKS = [
+    checks.status_code_conformance,
+    checks.content_type_conformance,
+    checks.response_headers_conformance,
+    checks.response_schema_conformance,
+]
+
+
+def verify_contract(
+    path: str, method: str, response: Response, *, identifier: str | None = None
+) -> None:
+    params = None if identifier is None else {"id": identifier}
+    CONTRACT[path][method].Case(path_parameters=params).validate_response(
+        response, checks=RESPONSE_CHECKS
+    )
+
+
+@pytest.fixture
+def accounts_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, TestClient]]:
+    dsn = os.getenv("ACCOUNTS_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Set ACCOUNTS_TEST_DATABASE_URL to use a disposable PostgreSQL database")
+    target = make_url(dsn)
+    if target.drivername != "postgresql" or target.database != "rental_accounts_test":
+        pytest.fail("The account test requires an isolated rental_accounts_test database")
+
+    async def require_empty() -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            assert not await connection.fetchval("SELECT to_regclass('public.accounts')")
+        finally:
+            await connection.close()
+
+    asyncio.run(require_empty())
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    config = Config(str(ROOT / "alembic.ini"))
+    command.upgrade(config, "head")
+    try:
+        app = create_app(
+            Settings(
+                jwt_signing_secret=SIGNING_SECRET,
+                auth_allowed_origins=(ORIGIN,),
+                environment="production",
+            )
+        )
+        with TestClient(app, base_url=ORIGIN) as client:
+            yield dsn, client
+    finally:
+        command.downgrade(config, "base")
+
+
+def test_register_issue_rotate_and_revoke(accounts_client: tuple[str, TestClient]) -> None:
+    dsn, client = accounts_client
+    response = client.post("/v1/accounts", json={**REGISTRATION, "is_moderator": True})
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["errors"] == [{"field": "body.is_moderator", "code": "extra_forbidden"}]
+
+    response = client.post("/v1/accounts", json=REGISTRATION)
+    assert response.status_code == 201
+    verify_contract("/v1/accounts", "POST", response)
+    assert response.headers["Location"] == "/v1/accounts/me"
+    assert response.json()["is_moderator"] is False
+    assert "password" not in response.json()
+    account_id = response.json()["id"]
+    assert client.post("/v1/accounts", json=REGISTRATION).status_code == 409
+
+    unauthorized = client.get("/v1/accounts/me", headers={"X-Request-Id": "test-no-token"})
+    assert unauthorized.status_code == 401
+    assert unauthorized.json()["request_id"] == unauthorized.headers["X-Request-Id"]
+    assert unauthorized.headers["WWW-Authenticate"] == "Bearer"
+    assert unauthorized.headers["X-Content-Type-Options"] == "nosniff"
+    assert client.get("/docs").status_code == 404
+
+    now = datetime.now(UTC)
+    claims = {
+        "sub": account_id,
+        "jti": str(uuid4()),
+        "typ": "access",
+        "iss": "rental-app",
+        "aud": "rental-app-access",
+        "iat": now - timedelta(minutes=20),
+        "exp": now - timedelta(minutes=1),
+    }
+    variants = [claims, {**claims, "typ": "refresh", "exp": now + timedelta(minutes=1)}]
+    for invalid in variants:
+        stripped = jwt.encode(invalid, SIGNING_SECRET.get_secret_value(), algorithm="HS256")
+        refused = client.get("/v1/accounts/me", headers={"Authorization": f"Bearer {stripped}"})
+        assert refused.status_code == 401
+
+    auth = client.post(
+        "/v1/auth/token",
+        json={"email": REGISTRATION["email"], "password": REGISTRATION["password"]},
+    )
+    assert auth.status_code == 200
+    verify_contract("/v1/auth/token", "POST", auth)
+    assert auth.json()["expires_in"] == 900
+    first_refresh = client.cookies["rental_refresh"]
+    assert "Secure" in auth.headers["Set-Cookie"]
+    assert "HttpOnly" in auth.headers["Set-Cookie"]
+    bearer = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+    assert client.get("/v1/accounts/me", headers=bearer).json()["email"] == REGISTRATION["email"]
+    assert (
+        client.get(
+            "/v1/accounts/me", headers={"Authorization": f"Bearer {first_refresh}"}
+        ).status_code
+        == 401
+    )
+
+    assert (
+        client.post("/v1/auth/refresh", headers={"Origin": "https://other.example.net"}).status_code
+        == 403
+    )
+    assert client.post("/v1/auth/refresh", headers={"Origin": ORIGIN}).status_code == 200
+    newest_refresh = client.cookies["rental_refresh"]
+    assert newest_refresh != first_refresh
+    assert (
+        client.post(
+            "/v1/auth/refresh",
+            headers={"Origin": ORIGIN, "Cookie": f"rental_refresh={first_refresh}"},
+        ).status_code
+        == 401
+    )
+    assert client.delete("/v1/auth/session", headers={"Origin": ORIGIN}).status_code == 204
+    assert (
+        client.post(
+            "/v1/auth/refresh",
+            headers={"Origin": ORIGIN, "Cookie": f"rental_refresh={newest_refresh}"},
+        ).status_code
+        == 401
+    )
+    assert client.get("/v1/accounts/me", headers=bearer).status_code == 200
+
+    async def check_database() -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            encoded = await connection.fetchval("SELECT password_hash FROM accounts")
+            assert isinstance(encoded, str) and encoded.startswith("$argon2id$")
+            session_digests = await connection.fetch("SELECT token_digest FROM refresh_sessions")
+            assert len(session_digests) == 2
+            assert all(len(row["token_digest"]) == 64 for row in session_digests)
+            assert all(row["token_digest"] != first_refresh for row in session_digests)
+        finally:
+            await connection.close()
+
+    asyncio.run(check_database())
+
+
+def test_auth_errors_are_redacted_and_requests_are_limited(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    _, client = accounts_client
+    assert client.post("/v1/accounts", json=REGISTRATION).status_code == 201
+    response = client.post(
+        "/v1/auth/token",
+        content="{",
+        headers={"Content-Type": "application/json", "X-Request-Id": "bad-json"},
+    )
+    assert response.status_code == 400
+    assert response.json()["request_id"] == "bad-json"
+    marker = {"email": REGISTRATION["email"], "password": "obviously-wrong-password"}
+    known = client.post("/v1/auth/token", json=marker).json()
+    missing = client.post("/v1/auth/token", json={**marker, "email": "missing@example.net"}).json()
+    assert {k: v for k, v in known.items() if k != "request_id"} == {
+        k: v for k, v in missing.items() if k != "request_id"
+    }
+    assert marker["password"] not in str(known)
+    for _ in range(8):
+        assert client.post("/v1/auth/token", json=marker).status_code == 401
+    limited = client.post("/v1/auth/token", json=marker)
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_versioned_bookings_persist_and_scope_access(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    dsn, client = accounts_client
+
+    async def execute(statement: str, *args: object) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(statement, *args)
+        finally:
+            await connection.close()
+
+    asyncio.run(execute((ROOT / "scripts" / "seed-lr04-demo.sql").read_text(encoding="utf-8")))
+
+    def register_and_login(email: str) -> dict[str, str]:
+        account = client.post("/v1/accounts", json={**REGISTRATION, "email": email})
+        assert account.status_code == 201
+        token = client.post(
+            "/v1/auth/token", json={"email": email, "password": REGISTRATION["password"]}
+        )
+        assert token.status_code == 200
+        return {"Authorization": f"Bearer {token.json()['access_token']}"}
+
+    actor = register_and_login("renter@example.net")
+    stranger = register_and_login("stranger@example.net")
+    intent = {
+        "listing_id": "00000000-0000-4000-8000-000000000101",
+        "start_date": "2032-01-10",
+        "end_date": "2032-01-13",
+        "rental_type": "daily",
+    }
+    key = {**actor, "Idempotency-Key": "reservation-first"}
+    endpoint = "/v1/bookings"
+    assert (
+        client.post(endpoint, headers={"Idempotency-Key": "unauthorized"}, json=intent).status_code
+        == 401
+    )
+    assert (
+        client.post(endpoint, headers=key, json={**intent, "tenant_id": "not-allowed"}).status_code
+        == 422
+    )
+    first = client.post(endpoint, headers=key, json=intent)
+    assert first.status_code == 201, first.text
+    verify_contract(endpoint, "POST", first)
+    first_body = first.json()
+    assert first_body["total_price"] == "7501.50"
+    assert "private_address" not in first_body
+    repeat = client.post(endpoint, headers=key, json=intent)
+    assert repeat.status_code == 200
+    verify_contract(endpoint, "POST", repeat)
+    assert repeat.json() == first_body
+    changed = client.post(endpoint, headers=key, json={**intent, "end_date": "2032-01-14"})
+    assert changed.status_code == 422
+    assert changed.json()["type"] == "/problems/idempotency-payload-mismatch"
+    conflict = client.post(endpoint, headers={**actor, "Idempotency-Key": "different"}, json=intent)
+    assert conflict.status_code == 409
+    verify_contract(endpoint, "POST", conflict)
+    assert conflict.json()["type"] == "/problems/dates-unavailable"
+
+    location = first.headers["Location"]
+    assert client.get(location, headers=stranger).status_code == 404
+    pending = client.get(location, headers=actor)
+    verify_contract("/v1/bookings/{id}", "GET", pending, identifier=first_body["id"])
+    assert "private_address" not in pending.json()
+    asyncio.run(
+        execute("UPDATE bookings SET status = 'CONFIRMED' WHERE id = $1::uuid", first_body["id"])
+    )
+    assert "private_address" not in client.get(location, headers=actor).json()
+    asyncio.run(
+        execute("UPDATE bookings SET confirmed_at = now() WHERE id = $1::uuid", first_body["id"])
+    )
+    assert "private_address" in client.get(location, headers=actor).json()
+    assert client.get(location, headers=stranger).status_code == 404
+
+    adjacent = client.post(
+        endpoint,
+        headers={**actor, "Idempotency-Key": "reservation-next"},
+        json={**intent, "start_date": "2032-01-13", "end_date": "2032-01-15"},
+    )
+    assert adjacent.status_code == 201
+    page1 = client.get(endpoint, headers=actor, params={"limit": 1})
+    assert page1.status_code == 200, page1.text
+    verify_contract(endpoint, "GET", page1)
+    assert [item["id"] for item in page1.json()["items"]] == [adjacent.json()["id"]]
+    cursor = page1.json()["next_cursor"]
+    page2 = client.get(endpoint, headers=actor, params={"limit": 1, "cursor": cursor})
+    assert [item["id"] for item in page2.json()["items"]] == [first_body["id"]]
+    assert page2.json()["next_cursor"] is None
+    assert client.get(endpoint, headers=stranger, params={"cursor": cursor}).status_code == 422
+    assert client.get(endpoint, headers=stranger).json() == {"items": [], "next_cursor": None}
+
+
+def test_v1_route_parity() -> None:
+    app = create_app(
+        Settings(
+            database_url="postgresql://test:test@localhost:5432/test",
+            jwt_signing_secret=SIGNING_SECRET,
+        )
+    )
+    methods = {"get", "post", "put", "patch", "delete", "head", "options"}
+    actual = {
+        (path, method)
+        for path, operations in app.openapi()["paths"].items()
+        if path.startswith("/v1/")
+        for method in operations
+        if method in methods
+    }
+    expected = {
+        (path, method)
+        for path, operations in CONTRACT.raw_schema["paths"].items()
+        for method in operations
+        if method in methods
+    }
+    assert actual == expected
+    for path, method in expected:
+        operation = CONTRACT.raw_schema["paths"][path][method]
+        success = [
+            reply for code, reply in operation["responses"].items() if str(code).startswith("2")
+        ]
+        assert success
+        for reply in success:
+            assert any(
+                "example" in definition or "examples" in definition
+                for definition in reply.get("content", {}).values()
+            ) or not reply.get("content")
+        if operation.get("security", CONTRACT.raw_schema["security"]):
+            assert "401" in operation["responses"]
+
+
+def test_schemathesis_generated_booking_reads(accounts_client: tuple[str, TestClient]) -> None:
+    _, client = accounts_client
+    user = REGISTRATION["email"]
+    assert client.post("/v1/accounts", json=REGISTRATION).status_code == 201
+    token = client.post(
+        "/v1/auth/token", json={"email": user, "password": REGISTRATION["password"]}
+    ).json()["access_token"]
+    actor = {"Authorization": f"Bearer {token}"}
+    operation = CONTRACT["/v1/bookings"]["GET"]
+
+    @settings(max_examples=12, deadline=None)
+    @given(case=operation.as_strategy())
+    def check(case: schemathesis.Case) -> None:
+        response = client.get("/v1/bookings", params=case.query, headers=actor)
+        case.validate_response(response, checks=RESPONSE_CHECKS)
+
+    check()
+
+
+def test_public_catalog_and_moderation_use_postgresql(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    dsn, client = accounts_client
+    listing_id = "00000000-0000-4000-8000-000000000101"
+    original_version = "00000000-0000-4000-8000-000000000301"
+    pending_version = "00000000-0000-4000-8000-000000000302"
+    listing = f"/v1/listings/{listing_id}"
+    ranges = {"start_date": "2032-01-09", "end_date": "2032-01-15"}
+    queue = "/v1/moderation/listing-versions"
+
+    async def execute(statement: str, *args: object) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(statement, *args)
+        finally:
+            await connection.close()
+
+    def register(email: str) -> dict[str, str]:
+        account = client.post("/v1/accounts", json={**REGISTRATION, "email": email})
+        assert account.status_code == 201
+        token = client.post(
+            "/v1/auth/token", json={"email": email, "password": REGISTRATION["password"]}
+        )
+        assert token.status_code == 200
+        return {"Authorization": f"Bearer {token.json()['access_token']}"}
+
+    asyncio.run(execute((ROOT / "scripts" / "seed-lr04-demo.sql").read_text(encoding="utf-8")))
+    renter = register("renter@example.net")
+    reviewer = register("moderator@example.net")
+    asyncio.run(
+        execute("UPDATE accounts SET is_moderator = true WHERE email = $1", "moderator@example.net")
+    )
+
+    public = client.get(listing)
+    assert public.status_code == 200, public.text
+    verify_contract("/v1/listings/{id}", "GET", public, identifier=listing_id)
+    assert public.json()["address"] == "Demo Street 1" and "private_address" not in public.json()
+    search = client.get(
+        "/v1/listings", params={"district": "demo", "max_rate": "2500.50", **ranges}
+    )
+    assert search.status_code == 200, search.text
+    assert [item["id"] for item in search.json()["items"]] == [listing_id]
+    assert client.get("/v1/listings", params={"max_rate": "2500.49"}).json()["items"] == []
+    assert client.get(listing + "/availability", params=ranges).json() == {"periods": [ranges]}
+
+    reserved = client.post(
+        "/v1/bookings",
+        headers={**renter, "Idempotency-Key": "catalog-dates"},
+        json={
+            "listing_id": listing_id,
+            "rental_type": "daily",
+            "start_date": "2032-01-10",
+            "end_date": "2032-01-13",
+        },
+    )
+    assert reserved.status_code == 201
+    assert (
+        client.get("/v1/listings", params={**ranges, "rental_type": "monthly"}).json()["items"]
+        == []
+    )
+    assert client.get(listing + "/availability", params=ranges).json() == {
+        "periods": [
+            {"start_date": "2032-01-09", "end_date": "2032-01-10"},
+            {"start_date": "2032-01-13", "end_date": "2032-01-15"},
+        ]
+    }
+    assert client.get(queue).status_code == 401
+    assert client.get(queue, headers=renter).status_code == 403
+    assert client.get(queue, headers=reviewer).json()["items"] == []
+
+    asyncio.run(
+        execute(
+            """
+            INSERT INTO listing_versions (
+                id, listing_id, version_number, moderation_status, public_address,
+                private_address, district, rooms, description, rules
+            )
+            SELECT $2::uuid, listing_id, 2, 'PENDING_REVIEW', public_address,
+                private_address, district, rooms, description, rules
+            FROM listing_versions WHERE id = $1::uuid
+            """,
+            original_version,
+            pending_version,
+        )
+    )
+    assert client.get(listing).status_code == 404
+    pending = client.get(queue, headers=reviewer).json()["items"]
+    assert [x["id"] for x in pending] == [pending_version]
+    operation = f"{listing}/versions/{pending_version}/moderation-decisions"
+    assert client.post(operation, headers=renter, json={"outcome": "APPROVED"}).status_code == 403
+    assert client.post(operation, headers=reviewer, json={"outcome": "REJECTED"}).status_code == 422
+    decision = client.post(
+        operation,
+        headers=reviewer,
+        json={"outcome": "CHANGES_REQUESTED", "reason": "Уточнить правила"},
+    )
+    assert decision.status_code == 201, decision.text
+    location = decision.headers["Location"]
+    assert client.get(location, headers=reviewer).json()["reason"] == "Уточнить правила"
+    assert client.get(location, headers=renter).status_code == 404
+    assert client.post(operation, headers=reviewer, json={"outcome": "APPROVED"}).status_code == 409
+    assert client.get(listing).status_code == 404
+
+    approved_version = "00000000-0000-4000-8000-000000000303"
+    asyncio.run(
+        execute(
+            """
+            INSERT INTO listing_versions (
+                id, listing_id, version_number, moderation_status, public_address,
+                private_address, district, rooms, description, rules
+            )
+            SELECT $2::uuid, listing_id, 3, 'PENDING_REVIEW', public_address,
+                private_address, district, rooms, description, rules
+            FROM listing_versions WHERE id = $1::uuid
+            """,
+            original_version,
+            approved_version,
+        )
+    )
+    asyncio.run(
+        execute(
+            """
+            INSERT INTO rental_tariffs (id, listing_version_id, rental_type, rate, currency)
+            SELECT gen_random_uuid(), $2::uuid, rental_type, rate, currency
+            FROM rental_tariffs WHERE listing_version_id = $1::uuid
+            """,
+            original_version,
+            approved_version,
+        )
+    )
+    approve = client.post(
+        f"{listing}/versions/{approved_version}/moderation-decisions",
+        headers=reviewer,
+        json={"outcome": "APPROVED"},
+    )
+    assert approve.status_code == 201
+    assert client.get(listing).status_code == 200
+    assert client.get(approve.headers["Location"], headers=reviewer).json()["outcome"] == "APPROVED"
+
+
+def test_rejection_commits_expiration_or_releases_dates_with_known_history(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    dsn, client = accounts_client
+    listing_id = "00000000-0000-4000-8000-000000000101"
+    landlord = "00000000-0000-4000-8000-000000000002"
+
+    async def execute(statement: str, *args: object) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(statement, *args)
+        finally:
+            await connection.close()
+
+    def login(email: str) -> dict[str, str]:
+        result = client.post(
+            "/v1/auth/token", json={"email": email, "password": REGISTRATION["password"]}
+        )
+        assert result.status_code == 200
+        return {"Authorization": f"Bearer {result.json()['access_token']}"}
+
+    asyncio.run(execute((ROOT / "scripts" / "seed-lr04-demo.sql").read_text(encoding="utf-8")))
+    renter_email = "renter@example.net"
+    stranger_email = "stranger@example.net"
+    for email in (renter_email, stranger_email):
+        assert client.post("/v1/accounts", json={**REGISTRATION, "email": email}).status_code == 201
+    # Give the synthetic catalog owner a valid test credential without putting it in the seed.
+    asyncio.run(
+        execute(
+            """
+            UPDATE accounts SET email = 'landlord@example.net',
+                password_hash = (SELECT password_hash FROM accounts WHERE email = $2)
+            WHERE id = $1::uuid
+            """,
+            landlord,
+            renter_email,
+        )
+    )
+    tenant = login(renter_email)
+    unrelated = login(stranger_email)
+    owner = login("landlord@example.net")
+
+    def book(key: str, start: str = "2032-01-10", end: str = "2032-01-13") -> str:
+        created = client.post(
+            "/v1/bookings",
+            headers={**tenant, "Idempotency-Key": key},
+            json={
+                "listing_id": listing_id,
+                "rental_type": "daily",
+                "start_date": start,
+                "end_date": end,
+            },
+        )
+        assert created.status_code == 201, created.text
+        return created.headers["Location"]
+
+    first = book("before-rejection")
+    assert client.get(first + "/status-changes", headers=unrelated).status_code == 404
+    assert client.post(first + "/rejection", headers=unrelated).status_code == 404
+    assert client.post(first + "/rejection", headers=tenant).status_code == 403
+    rejected = client.post(first + "/rejection", headers=owner)
+    assert rejected.status_code == 201, rejected.text
+    change = rejected.headers["Location"]
+    assert client.get(change, headers=tenant).json()["new_status"] == "REJECTED"
+    assert client.get(change, headers=unrelated).status_code == 404
+    assert client.post(first + "/rejection", headers=owner).status_code == 409
+    history = client.get(first + "/status-changes", headers=owner).json()
+    assert [entry["new_status"] for entry in history["items"]] == ["PENDING", "REJECTED"]
+
+    expired = book("after-rejection")
+    asyncio.run(
+        execute(
+            "UPDATE bookings SET deadline_at = clock_timestamp() WHERE id = $1::uuid",
+            expired.rsplit("/", 1)[1],
+        )
+    )
+    assert client.post(expired + "/rejection", headers=owner).status_code == 409
+    assert client.get(expired, headers=tenant).json()["status"] == "EXPIRED"
+    history = client.get(expired + "/status-changes", headers=tenant).json()
+    assert [entry["new_status"] for entry in history["items"]] == ["PENDING", "EXPIRED"]
+    third = book("after-expiration")
+    assert third != expired
+    assert client.get(third + "/contract", headers=tenant).status_code == 404
+    assert client.post(third + "/confirmation", headers=unrelated).status_code == 404
+    assert client.post(third + "/confirmation", headers=tenant).status_code == 403
+    confirmed = client.post(third + "/confirmation", headers=owner)
+    assert confirmed.status_code == 201, confirmed.text
+    assert confirmed.json()["new_status"] == "CONFIRMED"
+    assert client.get(third, headers=tenant).json()["private_address"].endswith("apt 1")
+    contract = client.get(third + "/contract", headers=tenant)
+    assert contract.status_code == 200 and contract.json()["initial"] == {
+        "status": "GENERATING",
+        "attempts": 0,
+    }
+    assert contract.json()["final"] is None
+    assert "private_address" not in contract.json()
+    assert client.get(third + "/contract", headers=unrelated).status_code == 404
+    assert client.post(third + "/confirmation", headers=owner).status_code == 409
+
+    async def verify_job(identifier: str) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            assert await connection.fetchval(
+                """
+                SELECT deadline_at = least(confirmed_at + interval '24 hours', checkin_at)
+                FROM bookings WHERE id = $1::uuid
+                """,
+                identifier,
+            )
+            assert await connection.fetchval(
+                "SELECT active FROM blocked_periods WHERE booking_id = $1::uuid", identifier
+            )
+            saved = await connection.fetchrow(
+                """
+                SELECT p.status, p.attempt_count, v.content_digest,
+                    v.snapshot->>'private_address' AS private_address
+                FROM rental_agreements a JOIN contract_versions v ON v.contract_id = a.id
+                    JOIN pdf_generations p ON p.contract_version_id = v.id
+                WHERE a.booking_id = $1::uuid
+                """,
+                identifier,
+            )
+            assert saved is not None
+            assert saved["status"] == "GENERATING" and saved["attempt_count"] == 0
+            assert saved["private_address"].endswith("apt 1") and len(saved["content_digest"]) == 64
+        finally:
+            await connection.close()
+
+    asyncio.run(verify_job(third.rsplit("/", 1)[1]))
+    fourth = book("with-failed-job", "2032-01-13", "2032-01-15")
+    # Inject a disposable test-only write failure and check the whole transition rolls back.
+    asyncio.run(execute("ALTER TABLE pdf_generations ADD CHECK (false) NOT VALID"))
+    assert client.post(fourth + "/confirmation", headers=owner).status_code == 503
+    assert client.get(fourth, headers=tenant).json()["status"] == "PENDING"
+    assert client.get(fourth + "/contract", headers=tenant).status_code == 404
+    events = client.get(fourth + "/status-changes", headers=tenant).json()["items"]
+    assert [entry["new_status"] for entry in events] == ["PENDING"]
