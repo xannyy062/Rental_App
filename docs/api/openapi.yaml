@@ -17,6 +17,8 @@ tags:
     description: Публичный каталог и модерация
   - name: communications
     description: Диалоги, сообщения и адресные уведомления.
+  - name: moderation
+    description: Приватные жалобы и мотивированные решения.
 paths:
   /v1/bookings:
     post:
@@ -1324,6 +1326,51 @@ paths:
         '422': {description: Невалидный идентификатор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/geocoding-results:
+    get:
+      operationId: findKnownAddressCoordinates
+      summary: Найти опубликованный адрес с уже известными координатами
+      description: >
+        Опциональный офлайн-подбор по открытым адресам опубликованных объявлений.
+        Незнакомый адрес возвращает пустой список; поиск жилья не зависит от геокодера.
+      tags: [catalog]
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema: {type: string, minLength: 3, maxLength: 120}
+          example: Учебная
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 10, default: 5}
+          example: 3
+      responses:
+        '200':
+          description: Результаты по открытым адресам без информации о квартире.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [address, latitude, longitude]
+                      properties:
+                        address: {type: string}
+                        latitude: {type: number, minimum: -90, maximum: 90}
+                        longitude: {type: number, minimum: -180, maximum: 180}
+              example: {items: [{address: 'Омск, Учебная, 1', latitude: 54.98, longitude: 73.37}]}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '422': {description: Невалидная строка поиска., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/amenities:
     get:
       operationId: listAmenities
@@ -1649,7 +1696,7 @@ paths:
               properties:
                 client_key: {$ref: '#/components/schemas/UUID'}
                 body: {type: string, minLength: 1, maxLength: 4000}
-            example: {client_key: 00000000-0000-4000-8000-000000000815, body: Можно уточнить условия?}
+            example: {client_key: 00000000-0000-4000-8000-000000000815, body: 'Можно уточнить условия?'}
       responses:
         '200':
           description: Ранее сохранённое сообщение.
@@ -1746,6 +1793,244 @@ paths:
         '422': *communication422
         '500': *communication500
         '503': *communication503
+  /v1/complaints:
+    get:
+      operationId: listMyComplaints
+      summary: Прочитать свои жалобы
+      tags: [moderation]
+      parameters: [*catalogLimit, *catalogCursor]
+      responses:
+        '200':
+          description: Мотивированный результат для разрешённой роли.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ComplaintPage'}
+              example: {items: [], next_cursor: null}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+    post:
+      operationId: submitComplaint
+      summary: Подать жалобу по доступному предмету
+      tags: [moderation]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ComplaintInput'}
+            example: {target_type: booking, target_id: 00000000-0000-4000-8000-000000000811, reason: Просьба проверить сделку}
+      responses:
+        '201':
+          description: Мотивированный результат для разрешённой роли.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/complaints/00000000-0000-4000-8000-000000000811
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Complaint'}
+              example: {id: 00000000-0000-4000-8000-000000000811, target_type: booking, target_id: 00000000-0000-4000-8000-000000000811, status: OPEN, reason: Проверка, created_at: '2032-01-09T15:00:00+06:00', decision: null}
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Ресурс не найден или недоступен., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/moderation/complaints:
+    get:
+      operationId: listPendingComplaints
+      summary: Прочитать очередь открытых жалоб
+      tags: [moderation]
+      parameters: [*catalogLimit, *catalogCursor]
+      responses:
+        '200':
+          description: Мотивированный результат для разрешённой роли.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ComplaintPage'}
+              example: {items: [], next_cursor: null}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Операция не разрешена этой роли., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/complaints/{id}:
+    get:
+      operationId: getComplaint
+      summary: Прочитать жалобу заявителю или активному модератору
+      tags: [moderation]
+      parameters: [*catalogId]
+      responses:
+        '200':
+          description: Мотивированный результат для разрешённой роли.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Complaint'}
+              example: {id: 00000000-0000-4000-8000-000000000811, target_type: booking, target_id: 00000000-0000-4000-8000-000000000811, status: OPEN, reason: Проверка, created_at: '2032-01-09T15:00:00+06:00', decision: null}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Ресурс не найден или недоступен., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/complaints/{id}/decision:
+    post:
+      operationId: resolveComplaint
+      summary: Принять мотивированное решение по жалобе
+      tags: [moderation]
+      parameters: [*catalogId]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ComplaintDecisionInput'}
+            example: {action: REJECT, reason: Проверка завершена}
+      responses:
+        '201':
+          description: Мотивированный результат для разрешённой роли.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/complaints/00000000-0000-4000-8000-000000000811/decision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ComplaintDecision'}
+              example: {id: 00000000-0000-4000-8000-000000000811, action: REJECT, reason: Проверка, created_at: '2032-01-09T15:00:00+06:00'}
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Операция не разрешена этой роли., content: *problemContent}
+        '404': {description: Ресурс не найден или недоступен., content: *problemContent}
+        '409': {description: Переход недопустим или решение уже записано., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+    get:
+      operationId: getComplaintDecision
+      summary: Прочитать сохранённое решение по Location
+      tags: [moderation]
+      parameters: [*catalogId]
+      responses:
+        '200':
+          description: Мотивированный результат для разрешённой роли.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ComplaintDecision'}
+              example: {id: 00000000-0000-4000-8000-000000000811, action: REJECT, reason: Проверка, created_at: '2032-01-09T15:00:00+06:00'}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Ресурс не найден или недоступен., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/restoration-permissions:
+    post:
+      operationId: createListingRestorationDecision
+      summary: Разрешить владельцу восстановить объявление
+      tags: [moderation]
+      parameters: [*catalogId]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ModerationReason'}
+            example: {reason: Причина устранена}
+      responses:
+        '201':
+          description: Мотивированный результат для разрешённой роли.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/listings/00000000-0000-4000-8000-000000000811/restoration-permissions/00000000-0000-4000-8000-000000000811
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationPermission'}
+              example: {id: 00000000-0000-4000-8000-000000000811, outcome: ALLOW_RESTORE, reason: Проверка, created_at: '2032-01-09T15:00:00+06:00'}
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Операция не разрешена этой роли., content: *problemContent}
+        '404': {description: Ресурс не найден или недоступен., content: *problemContent}
+        '409': {description: Переход недопустим или решение уже записано., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/restoration-permissions/{decision_id}:
+    get:
+      operationId: getListingRestorationDecision
+      summary: Прочитать сохранённое разрешение
+      tags: [moderation]
+      parameters:
+        - *catalogId
+        - name: decision_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000811
+      responses:
+        '200':
+          description: Мотивированный результат для разрешённой роли.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationPermission'}
+              example: {id: 00000000-0000-4000-8000-000000000811, outcome: ALLOW_RESTORE, reason: Проверка, created_at: '2032-01-09T15:00:00+06:00'}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Ресурс не найден или недоступен., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/accounts/{id}/unblocking-decisions:
+    post:
+      operationId: createAccountUnblockingDecision
+      summary: Разблокировать аккаунт без автоматической публикации
+      tags: [moderation]
+      parameters: [*catalogId]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ModerationReason'}
+            example: {reason: Причина устранена}
+      responses:
+        '201':
+          description: Мотивированный результат для разрешённой роли.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/accounts/00000000-0000-4000-8000-000000000811/unblocking-decisions/00000000-0000-4000-8000-000000000811
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationPermission'}
+              example: {id: 00000000-0000-4000-8000-000000000811, outcome: UNBLOCK, reason: Проверка, created_at: '2032-01-09T15:00:00+06:00'}
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Операция не разрешена этой роли., content: *problemContent}
+        '404': {description: Ресурс не найден или недоступен., content: *problemContent}
+        '409': {description: Переход недопустим или решение уже записано., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/accounts/{id}/unblocking-decisions/{decision_id}:
+    get:
+      operationId: getAccountUnblockingDecision
+      summary: Прочитать сохранённое разрешение
+      tags: [moderation]
+      parameters:
+        - *catalogId
+        - name: decision_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000811
+      responses:
+        '200':
+          description: Мотивированный результат для разрешённой роли.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationPermission'}
+              example: {id: 00000000-0000-4000-8000-000000000811, outcome: UNBLOCK, reason: Проверка, created_at: '2032-01-09T15:00:00+06:00'}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '404': {description: Ресурс не найден или недоступен., content: *problemContent}
+        '422': {description: Невалидные параметры или поля., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
 components:
   securitySchemes:
     accessToken:
@@ -1987,6 +2272,70 @@ components:
         photo_ids:
           type: array
           items: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+    ComplaintInput:
+      type: object
+      additionalProperties: false
+      required: [target_type, target_id, reason]
+      properties:
+        target_type: {enum: [booking, listing, account]}
+        target_id: {$ref: '#/components/schemas/UUID'}
+        reason: {type: string, minLength: 1, maxLength: 2000}
+    ComplaintDecisionInput:
+      type: object
+      additionalProperties: false
+      required: [action, reason]
+      properties:
+        action: &complaintActions
+          enum: [REJECT, HIDE_LISTING, BLOCK_ACCOUNT, CANCEL_BOOKING, REFUND_BOOKING]
+        reason: {type: string, minLength: 1, maxLength: 1000}
+    ModerationReason:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 1000}
+    ComplaintDecision:
+      type: object
+      additionalProperties: false
+      required: [id, action, reason, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        action: *complaintActions
+        reason: {type: string}
+        created_at: {type: string, format: date-time}
+    Complaint:
+      type: object
+      additionalProperties: false
+      required: [id, target_type, target_id, status, reason, created_at, decision]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        target_type: {enum: [booking, listing, account]}
+        target_id: {$ref: '#/components/schemas/UUID'}
+        status: {enum: [OPEN, RESOLVED]}
+        reason: {type: string}
+        created_at: {type: string, format: date-time}
+        decision:
+          oneOf:
+            - $ref: '#/components/schemas/ComplaintDecision'
+            - {type: 'null'}
+    ComplaintPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Complaint'}
+        next_cursor: {type: [string, 'null']}
+    ModerationPermission:
+      type: object
+      additionalProperties: false
+      required: [id, outcome, reason, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        outcome: {enum: [UNBLOCK, ALLOW_RESTORE]}
+        reason: {type: string}
         created_at: {type: string, format: date-time}
     SignatureReceipt:
       type: object
