@@ -1,0 +1,48 @@
+"""Add the canonical address shadow without requiring new readers/writers.
+
+Revision ID: 0017
+Revises: 0016
+"""
+
+from alembic import op
+
+revision = "0017"
+down_revision = "0016"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.execute(
+        """
+        ALTER TABLE rental_units ADD COLUMN canonical_address text,
+            ADD COLUMN building_part text CHECK (
+                building_part IS NULL OR length(btrim(building_part)) BETWEEN 1 AND 30
+            )
+        """
+    )
+    op.execute(
+        """
+        CREATE FUNCTION mirror_rental_unit_address() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            -- Until the writer cutover, the legacy normalization stays authoritative.
+            NEW.canonical_address := NEW.normalized_address;
+            RETURN NEW;
+        END
+        $$
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER rental_unit_address_bridge
+        BEFORE INSERT OR UPDATE OF normalized_address,canonical_address ON rental_units
+        FOR EACH ROW EXECUTE FUNCTION mirror_rental_unit_address()
+        """
+    )
+
+
+def downgrade() -> None:
+    op.execute("DROP TRIGGER rental_unit_address_bridge ON rental_units")
+    op.execute("DROP FUNCTION mirror_rental_unit_address()")
+    op.execute("ALTER TABLE rental_units DROP COLUMN canonical_address, DROP COLUMN building_part")
