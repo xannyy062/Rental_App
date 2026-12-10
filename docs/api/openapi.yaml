@@ -15,6 +15,8 @@ tags:
     description: Аккаунты и сессии
   - name: catalog
     description: Публичный каталог и модерация
+  - name: communications
+    description: Диалоги, сообщения и адресные уведомления.
 paths:
   /v1/bookings:
     post:
@@ -746,6 +748,97 @@ paths:
         '422': {description: Невалидный идентификатор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/bookings/{id}/reviews:
+    post:
+      operationId: createBookingReview
+      summary: Оставить отзыв о второй стороне завершённой сделки
+      description: Автор и получатель определяются сервером. Один отзыв на сторону сделки.
+      tags: [bookings]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000701
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateReview'}
+            example: {rating: 5, body: Условия соответствовали описанию.}
+      responses:
+        '201':
+          description: Отзыв сохранён.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/accounts/00000000-0000-4000-8000-000000000108/reviews/00000000-0000-4000-8000-000000000127
+          content: &publicReviewContent
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicReview'}
+              example: &publicReviewExample
+                id: 00000000-0000-4000-8000-000000000127
+                rating: 5
+                body: Условия соответствовали описанию.
+                created_at: '2032-01-09T15:00:00+06:00'
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '404': {description: Сделка недоступна автору., content: *problemContent}
+        '409': {description: Сделка не завершена или отзыв этой стороны уже существует., content: *problemContent}
+        '422': {description: Невалидная оценка или тело., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/accounts/{id}/reviews:
+    get:
+      operationId: listPublicAccountReviews
+      summary: Получить публичные отзывы и рейтинг профиля
+      description: Рейтинг относится ко всем отзывам профиля независимо от страницы. Без отзывов среднее равно null.
+      tags: [accounts]
+      security: []
+      parameters:
+        - &reviewAccountId
+          name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000108
+        - *catalogLimit
+        - *catalogCursor
+      responses:
+        '200':
+          description: Публичная история без автора, сделки и личных данных.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicReviewsPage'}
+              example:
+                items: [*publicReviewExample]
+                next_cursor: null
+                average_rating: 5
+                review_count: 1
+        '404': {description: Профиль не найден., content: *problemContent}
+        '422': {description: Невалидный идентификатор или курсор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/accounts/{id}/reviews/{review_id}:
+    get:
+      operationId: getPublicAccountReview
+      summary: Получить публичный отзыв по адресу из Location
+      tags: [accounts]
+      security: []
+      parameters:
+        - *reviewAccountId
+        - name: review_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000127
+      responses:
+        '200': {description: Публичный отзыв., content: *publicReviewContent}
+        '404': {description: Отзыв для этого профиля не найден., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/bookings/{id}/rejection:
     post:
       operationId: rejectBooking
@@ -1303,6 +1396,240 @@ paths:
         '422': {description: Невалидный идентификатор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/conversations:
+    get:
+      operationId: listMyConversations
+      tags: [communications]
+      summary: Получить свои диалоги
+      parameters: &communicationPage
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: cursor, in: query, schema: {type: string, minLength: 1, maxLength: 256}}
+      responses:
+        '200':
+          description: Страница диалогов в обратном порядке создания.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Conversation'}}
+                  next_cursor: {type: [string, 'null']}
+              example: {items: [], next_cursor: null}
+        '401': &communication401 {description: Нет действительного access-токена., content: *problemContent}
+        '422': &communication422 {description: Входные данные не подходят., content: *problemContent}
+        '500': &communication500 {description: Непредвиденная ошибка., content: *problemContent}
+        '503': &communication503 {description: Хранилище недоступно., content: *problemContent}
+    post:
+      operationId: openConversation
+      tags: [communications]
+      summary: Открыть диалог по чужому опубликованному объявлению
+      description: Повтор для того же объявления возвращает созданный ранее диалог.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [listing_id]
+              properties:
+                listing_id: {$ref: '#/components/schemas/UUID'}
+            example: {listing_id: 00000000-0000-4000-8000-000000000101}
+      responses:
+        '200':
+          description: Существующий диалог.
+          headers: &conversationLocation
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/conversations/00000000-0000-4000-8000-000000000810
+          content: &conversationContent
+            application/json:
+              schema: {$ref: '#/components/schemas/Conversation'}
+              example:
+                id: 00000000-0000-4000-8000-000000000810
+                listing_id: 00000000-0000-4000-8000-000000000101
+                tenant_id: 00000000-0000-4000-8000-000000000812
+                landlord_id: 00000000-0000-4000-8000-000000000813
+                created_at: '2032-01-09T15:00:00+06:00'
+                last_message_at: null
+        '201':
+          description: Новый диалог.
+          headers: *conversationLocation
+          content: *conversationContent
+        '400': &communication400 {description: Некорректный JSON., content: *problemContent}
+        '401': *communication401
+        '403': &communication403 {description: Аккаунт не может отправлять сообщения., content: *problemContent}
+        '404': &communication404 {description: Ресурс отсутствует или недоступен., content: *problemContent}
+        '409': {description: Нельзя открыть диалог по собственному объявлению., content: *problemContent}
+        '422': *communication422
+        '500': *communication500
+        '503': *communication503
+  /v1/conversations/{id}:
+    get:
+      operationId: getMyConversation
+      tags: [communications]
+      summary: Получить диалог по Location
+      parameters:
+        - &conversationId
+          name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000810
+      responses:
+        '200': {description: Диалог участника., content: *conversationContent}
+        '401': *communication401
+        '404': *communication404
+        '422': *communication422
+        '500': *communication500
+        '503': *communication503
+  /v1/conversations/{id}/messages:
+    get:
+      operationId: listConversationMessages
+      tags: [communications]
+      summary: Получить историю сообщений участника диалога
+      parameters:
+        - *conversationId
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: cursor, in: query, schema: {type: string, minLength: 1, maxLength: 256}}
+      responses:
+        '200':
+          description: Страница сообщений от новых к старым.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/ConversationMessage'}}
+                  next_cursor: {type: [string, 'null']}
+              example: {items: [], next_cursor: null}
+        '401': *communication401
+        '404': *communication404
+        '422': *communication422
+        '500': *communication500
+        '503': *communication503
+    post:
+      operationId: sendConversationMessage
+      tags: [communications]
+      summary: Сохранить сообщение и уведомить второго участника
+      description: >
+        Клиентский UUID уникален в рамках отправителя и диалога.
+        Повтор с тем же текстом возвращает сохранённое сообщение,
+        другой текст с тем же ключом отклоняется.
+      parameters:
+        - *conversationId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [client_key, body]
+              properties:
+                client_key: {$ref: '#/components/schemas/UUID'}
+                body: {type: string, minLength: 1, maxLength: 4000}
+            example: {client_key: 00000000-0000-4000-8000-000000000815, body: Можно уточнить условия?}
+      responses:
+        '200':
+          description: Ранее сохранённое сообщение.
+          headers: &messageLocation
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/conversations/00000000-0000-4000-8000-000000000810/messages/00000000-0000-4000-8000-000000000814
+          content: &messageContent
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationMessage'}
+              example:
+                id: 00000000-0000-4000-8000-000000000814
+                sender_id: 00000000-0000-4000-8000-000000000812
+                body: Можно уточнить условия?
+                created_at: '2032-01-09T15:01:00+06:00'
+        '201':
+          description: Сообщение сохранено.
+          headers: *messageLocation
+          content: *messageContent
+        '400': *communication400
+        '401': *communication401
+        '403': *communication403
+        '404': *communication404
+        '422': *communication422
+        '500': *communication500
+        '503': *communication503
+  /v1/conversations/{id}/messages/{message_id}:
+    get:
+      operationId: getConversationMessage
+      tags: [communications]
+      summary: Получить сообщение по Location
+      parameters:
+        - *conversationId
+        - name: message_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000814
+      responses:
+        '200': {description: Сообщение в разрешённом диалоге., content: *messageContent}
+        '401': *communication401
+        '404': *communication404
+        '422': *communication422
+        '500': *communication500
+        '503': *communication503
+  /v1/notifications:
+    get:
+      operationId: listMyNotifications
+      tags: [communications]
+      summary: Получить свои уведомления внутри приложения
+      parameters: *communicationPage
+      responses:
+        '200':
+          description: Страница адресных уведомлений без текста сообщений.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/InAppNotification'}}
+                  next_cursor: {type: [string, 'null']}
+              example: {items: [], next_cursor: null}
+        '401': *communication401
+        '422': *communication422
+        '500': *communication500
+        '503': *communication503
+  /v1/notifications/{id}:
+    get:
+      operationId: getMyNotification
+      tags: [communications]
+      summary: Получить одно своё уведомление
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000816
+      responses:
+        '200':
+          description: Ссылка на событие для его адресата.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InAppNotification'}
+              example:
+                id: 00000000-0000-4000-8000-000000000816
+                kind: CHAT_MESSAGE
+                conversation_id: 00000000-0000-4000-8000-000000000810
+                message_id: 00000000-0000-4000-8000-000000000814
+                created_at: '2032-01-09T15:01:00+06:00'
+        '401': *communication401
+        '404': *communication404
+        '422': *communication422
+        '500': *communication500
+        '503': *communication503
 components:
   securitySchemes:
     accessToken:
@@ -1314,6 +1641,36 @@ components:
       in: cookie
       name: rental_refresh
   schemas:
+    Conversation:
+      type: object
+      additionalProperties: false
+      required: [id, listing_id, tenant_id, landlord_id, created_at, last_message_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        listing_id: {$ref: '#/components/schemas/UUID'}
+        tenant_id: {$ref: '#/components/schemas/UUID'}
+        landlord_id: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+        last_message_at: {type: [string, 'null'], format: date-time}
+    ConversationMessage:
+      type: object
+      additionalProperties: false
+      required: [id, sender_id, body, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        sender_id: {$ref: '#/components/schemas/UUID'}
+        body: {type: string, minLength: 1, maxLength: 4000}
+        created_at: {type: string, format: date-time}
+    InAppNotification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, conversation_id, message_id, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        kind: {type: string, const: CHAT_MESSAGE}
+        conversation_id: {$ref: '#/components/schemas/UUID'}
+        message_id: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
     UUID:
       type: string
       format: uuid
@@ -1583,6 +1940,33 @@ components:
             outcome: {type: string, enum: [APPROVED, REJECTED, CHANGES_REQUESTED]}
             reason: {type: [string, 'null']}
             created_at: {type: string, format: date-time}
+    CreateReview:
+      type: object
+      additionalProperties: false
+      required: [rating]
+      properties:
+        rating: {type: integer, minimum: 1, maximum: 5}
+        body: {type: [string, 'null'], minLength: 1, maxLength: 2000}
+    PublicReview:
+      type: object
+      additionalProperties: false
+      required: [id, rating, body, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        rating: {type: integer, minimum: 1, maximum: 5}
+        body: {type: [string, 'null'], minLength: 1, maxLength: 2000}
+        created_at: {type: string, format: date-time}
+    PublicReviewsPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, average_rating, review_count]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PublicReview'}
+        next_cursor: {type: [string, 'null']}
+        average_rating: {type: [number, 'null'], minimum: 1, maximum: 5}
+        review_count: {type: integer, minimum: 0}
     PhotoUpload:
       type: object
       additionalProperties: false
