@@ -30,6 +30,7 @@ TABLES = {
     "pdf_generations",
     "amenities",
     "listing_visibility_decisions",
+    "photo_uploads",
 }
 
 

@@ -722,3 +722,81 @@ def test_owner_inventory_visibility_and_amenities(
     asyncio.run(execute("UPDATE accounts SET status = 'BLOCKED' WHERE id = $1::uuid", landlord))
     assert client.get(inventory, headers=owner).status_code == 403
     assert client.post(visibility, headers=owner, json={"action": "hide"}).status_code == 403
+
+
+def test_private_upload_reencodes_and_expires(accounts_client: tuple[str, TestClient]) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    dsn, client = accounts_client
+
+    def authenticate(registration: dict[str, str]) -> dict[str, str]:
+        assert client.post("/v1/accounts", json=registration).status_code == 201
+        token = client.post(
+            "/v1/auth/token",
+            json={"email": registration["email"], "password": registration["password"]},
+        )
+        assert token.status_code == 200
+        return {"Authorization": f"Bearer {token.json()['access_token']}"}
+
+    owner = authenticate(REGISTRATION)
+    neighbor = authenticate(
+        {**REGISTRATION, "email": "neighbor@example.net", "phone": "+70000000030"}
+    )
+    source = BytesIO()
+    exif = Image.Exif()
+    exif[0x010E] = "private synthetic demonstration text"
+    Image.new("RGB", (2400, 1200), "blue").save(source, "JPEG", exif=exif)
+    jpeg = source.getvalue()
+    payload = {"content": jpeg, "headers": {"Content-Type": "image/jpeg", **owner}}
+    response = client.post("/v1/uploads", **payload)
+    assert response.status_code == 201
+    verify_contract("/v1/uploads", "POST", response)
+    metadata = response.json()
+    assert (metadata["width"], metadata["height"]) == (1920, 960)
+    location = response.headers["Location"]
+    assert client.get(location).status_code == 401
+    assert client.get(location, headers=neighbor).status_code == 404
+    owner_record = client.get(location, headers=owner)
+    assert owner_record.json() == metadata
+    verify_contract("/v1/uploads/{id}", "GET", owner_record, identifier=metadata["id"])
+    assert (
+        client.post(
+            "/v1/uploads", content=jpeg, headers={"Content-Type": "image/png", **owner}
+        ).status_code
+        == 415
+    )
+    assert (
+        client.post("/v1/uploads", content=b"not an image", headers=payload["headers"]).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/v1/uploads", content=b"x" * (5 * 1024 * 1024 + 1), headers=payload["headers"]
+        ).status_code
+        == 413
+    )
+
+    async def verify_and_expire() -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            stored = await connection.fetchval(
+                "SELECT normalized_jpeg FROM photo_uploads WHERE id = $1", metadata["id"]
+            )
+            with Image.open(BytesIO(stored)) as cleaned:
+                assert cleaned.format == "JPEG"
+                assert not cleaned.getexif()
+            await connection.execute(
+                """
+                UPDATE photo_uploads SET created_at = now() - interval '25 hours',
+                    expires_at = now() - interval '1 hour' WHERE id = $1
+                """,
+                metadata["id"],
+            )
+        finally:
+            await connection.close()
+
+    asyncio.run(verify_and_expire())
+    assert client.get(location, headers=owner).status_code == 404
+    assert client.post("/v1/uploads", **payload).status_code == 201
