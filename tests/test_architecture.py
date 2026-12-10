@@ -20,8 +20,10 @@ LAYERS = {
 EXTERNAL_IMPORTS = {
     "api": {"fastapi", "pydantic", "structlog"},
 }
-# The current notifier is a structured logging adapter.
-FILE_IMPORTS = {"bookings/adapters/notifications.py": {"structlog"}}
+FILE_IMPORTS = {
+    "bookings/adapters/notifications.py": {"structlog"},
+    "bookings/adapters/postgres_booking_store.py": {"asyncpg"},
+}
 CLASS_SUFFIXES = {"manager", "data", "helper", "util", "info", "processor"}
 
 
@@ -293,6 +295,9 @@ def test_boundaries_resolves_imports(source: str, expected: list[str]) -> None:
         ("ports/__init__.py", "import sqlalchemy", True),
         ("adapters/notifications.py", "import structlog", False),
         ("adapters/in_memory.py", "import structlog", True),
+        ("adapters/postgres_booking_store.py", "import asyncpg", False),
+        ("adapters/in_memory.py", "import asyncpg", True),
+        ("ports/__init__.py", "import asyncpg", True),
     ],
 )
 def test_boundaries_respects_composition_and_layer_scope(
