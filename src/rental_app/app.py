@@ -18,6 +18,7 @@ from rental_app.accounts.service import AccountService
 from rental_app.api.middleware import RequestContextMiddleware, internal_server_error
 from rental_app.api.problems import ApiProblemError, render_problem
 from rental_app.api.system import router as system_router
+from rental_app.api.v1_bookings import create_v1_bookings_router
 from rental_app.bookings.api.bookings import BookingOperation, create_bookings_router
 from rental_app.bookings.bootstrap import create_booking_service, run_postgres_booking
 from rental_app.bookings.domain.models import Booking
@@ -139,6 +140,11 @@ def create_app(
             allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
         )
         app.include_router(create_accounts_router(account_service, origins))
+        app.include_router(
+            create_v1_bookings_router(
+                account_service, connections, signing_secret.get_secret_value()
+            )
+        )
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(Exception, server_error)
 
