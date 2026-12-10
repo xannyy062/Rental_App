@@ -7,10 +7,14 @@ from pathlib import Path
 
 import asyncpg
 import pytest
+import schemathesis
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from httpx import Response
+from hypothesis import given, settings
 from pydantic import SecretStr
+from schemathesis import checks
 from sqlalchemy.engine import make_url
 
 from rental_app.app import create_app
@@ -25,6 +29,23 @@ REGISTRATION = {
     "display_name": "Alice",
     "password": "test-key-not-a-real-password",
 }
+
+CONTRACT = schemathesis.openapi.from_path(ROOT / "docs" / "api" / "openapi.yaml")
+RESPONSE_CHECKS = [
+    checks.status_code_conformance,
+    checks.content_type_conformance,
+    checks.response_headers_conformance,
+    checks.response_schema_conformance,
+]
+
+
+def verify_contract(
+    path: str, method: str, response: Response, *, identifier: str | None = None
+) -> None:
+    params = None if identifier is None else {"id": identifier}
+    CONTRACT[path][method].Case(path_parameters=params).validate_response(
+        response, checks=RESPONSE_CHECKS
+    )
 
 
 @pytest.fixture
@@ -70,6 +91,7 @@ def test_register_issue_rotate_and_revoke(accounts_client: tuple[str, TestClient
 
     response = client.post("/v1/accounts", json=REGISTRATION)
     assert response.status_code == 201
+    verify_contract("/v1/accounts", "POST", response)
     assert response.headers["Location"] == "/v1/accounts/me"
     assert response.json()["is_moderator"] is False
     assert "password" not in response.json()
@@ -87,6 +109,7 @@ def test_register_issue_rotate_and_revoke(accounts_client: tuple[str, TestClient
         json={"email": REGISTRATION["email"], "password": REGISTRATION["password"]},
     )
     assert auth.status_code == 200
+    verify_contract("/v1/auth/token", "POST", auth)
     assert auth.json()["expires_in"] == 900
     first_refresh = client.cookies["rental_refresh"]
     assert "Secure" in auth.headers["Set-Cookie"]
@@ -163,3 +186,151 @@ def test_auth_errors_are_redacted_and_requests_are_limited(
     limited = client.post("/v1/auth/token", json=marker)
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_versioned_bookings_persist_and_scope_access(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    dsn, client = accounts_client
+
+    async def execute(statement: str, *args: object) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(statement, *args)
+        finally:
+            await connection.close()
+
+    asyncio.run(execute((ROOT / "scripts" / "seed-lr04-demo.sql").read_text(encoding="utf-8")))
+
+    def register_and_login(email: str) -> dict[str, str]:
+        account = client.post("/v1/accounts", json={**REGISTRATION, "email": email})
+        assert account.status_code == 201
+        token = client.post(
+            "/v1/auth/token", json={"email": email, "password": REGISTRATION["password"]}
+        )
+        assert token.status_code == 200
+        return {"Authorization": f"Bearer {token.json()['access_token']}"}
+
+    actor = register_and_login("renter@example.net")
+    stranger = register_and_login("stranger@example.net")
+    intent = {
+        "listing_id": "00000000-0000-4000-8000-000000000101",
+        "start_date": "2032-01-10",
+        "end_date": "2032-01-13",
+        "rental_type": "daily",
+    }
+    key = {**actor, "Idempotency-Key": "reservation-first"}
+    endpoint = "/v1/bookings"
+    assert (
+        client.post(endpoint, headers={"Idempotency-Key": "unauthorized"}, json=intent).status_code
+        == 401
+    )
+    assert (
+        client.post(endpoint, headers=key, json={**intent, "tenant_id": "not-allowed"}).status_code
+        == 422
+    )
+    first = client.post(endpoint, headers=key, json=intent)
+    assert first.status_code == 201, first.text
+    verify_contract(endpoint, "POST", first)
+    first_body = first.json()
+    assert first_body["total_price"] == "7501.50"
+    assert "private_address" not in first_body
+    repeat = client.post(endpoint, headers=key, json=intent)
+    assert repeat.status_code == 200
+    verify_contract(endpoint, "POST", repeat)
+    assert repeat.json() == first_body
+    changed = client.post(endpoint, headers=key, json={**intent, "end_date": "2032-01-14"})
+    assert changed.status_code == 422
+    assert changed.json()["type"] == "/problems/idempotency-payload-mismatch"
+    conflict = client.post(endpoint, headers={**actor, "Idempotency-Key": "different"}, json=intent)
+    assert conflict.status_code == 409
+    verify_contract(endpoint, "POST", conflict)
+    assert conflict.json()["type"] == "/problems/dates-unavailable"
+
+    location = first.headers["Location"]
+    assert client.get(location, headers=stranger).status_code == 404
+    pending = client.get(location, headers=actor)
+    verify_contract("/v1/bookings/{id}", "GET", pending, identifier=first_body["id"])
+    assert "private_address" not in pending.json()
+    asyncio.run(
+        execute("UPDATE bookings SET status = 'CONFIRMED' WHERE id = $1::uuid", first_body["id"])
+    )
+    assert "private_address" not in client.get(location, headers=actor).json()
+    asyncio.run(
+        execute("UPDATE bookings SET confirmed_at = now() WHERE id = $1::uuid", first_body["id"])
+    )
+    assert "private_address" in client.get(location, headers=actor).json()
+    assert client.get(location, headers=stranger).status_code == 404
+
+    adjacent = client.post(
+        endpoint,
+        headers={**actor, "Idempotency-Key": "reservation-next"},
+        json={**intent, "start_date": "2032-01-13", "end_date": "2032-01-15"},
+    )
+    assert adjacent.status_code == 201
+    page1 = client.get(endpoint, headers=actor, params={"limit": 1})
+    assert page1.status_code == 200, page1.text
+    verify_contract(endpoint, "GET", page1)
+    assert [item["id"] for item in page1.json()["items"]] == [adjacent.json()["id"]]
+    cursor = page1.json()["next_cursor"]
+    page2 = client.get(endpoint, headers=actor, params={"limit": 1, "cursor": cursor})
+    assert [item["id"] for item in page2.json()["items"]] == [first_body["id"]]
+    assert page2.json()["next_cursor"] is None
+    assert client.get(endpoint, headers=stranger, params={"cursor": cursor}).status_code == 422
+    assert client.get(endpoint, headers=stranger).json() == {"items": [], "next_cursor": None}
+
+
+def test_v1_route_parity() -> None:
+    app = create_app(
+        Settings(
+            database_url="postgresql://test:test@localhost:5432/test",
+            jwt_signing_secret=SIGNING_SECRET,
+        )
+    )
+    methods = {"get", "post", "put", "patch", "delete", "head", "options"}
+    actual = {
+        (path, method)
+        for path, operations in app.openapi()["paths"].items()
+        if path.startswith("/v1/")
+        for method in operations
+        if method in methods
+    }
+    expected = {
+        (path, method)
+        for path, operations in CONTRACT.raw_schema["paths"].items()
+        for method in operations
+        if method in methods
+    }
+    assert actual == expected
+    for path, method in expected:
+        operation = CONTRACT.raw_schema["paths"][path][method]
+        success = [
+            reply for code, reply in operation["responses"].items() if str(code).startswith("2")
+        ]
+        assert success
+        for reply in success:
+            assert any(
+                "example" in definition or "examples" in definition
+                for definition in reply.get("content", {}).values()
+            ) or not reply.get("content")
+        if operation.get("security", CONTRACT.raw_schema["security"]):
+            assert "401" in operation["responses"]
+
+
+def test_schemathesis_generated_booking_reads(accounts_client: tuple[str, TestClient]) -> None:
+    _, client = accounts_client
+    user = REGISTRATION["email"]
+    assert client.post("/v1/accounts", json=REGISTRATION).status_code == 201
+    token = client.post(
+        "/v1/auth/token", json={"email": user, "password": REGISTRATION["password"]}
+    ).json()["access_token"]
+    actor = {"Authorization": f"Bearer {token}"}
+    operation = CONTRACT["/v1/bookings"]["GET"]
+
+    @settings(max_examples=12, deadline=None)
+    @given(case=operation.as_strategy())
+    def check(case: schemathesis.Case) -> None:
+        response = client.get("/v1/bookings", params=case.query, headers=actor)
+        case.validate_response(response, checks=RESPONSE_CHECKS)
+
+    check()

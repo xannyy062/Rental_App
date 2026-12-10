@@ -22,6 +22,7 @@ TABLES = {
     "bookings",
     "blocked_periods",
     "refresh_sessions",
+    "idempotency_keys",
 }
 
 
