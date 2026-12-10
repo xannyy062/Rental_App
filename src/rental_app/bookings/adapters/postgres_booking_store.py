@@ -2,11 +2,11 @@ import asyncio
 import json
 from collections.abc import Callable
 
-from asyncpg import Connection, ExclusionViolationError
+from asyncpg import Connection, ExclusionViolationError, InterfaceError, PostgresError
 
 from rental_app.bookings.domain.errors import DatesUnavailable
 from rental_app.bookings.domain.models import Booking
-from rental_app.bookings.ports import BookingStore
+from rental_app.bookings.ports import BookingStore, BookingStoreError
 
 INSERT_BOOKING = """
 INSERT INTO bookings (
@@ -93,8 +93,13 @@ class PostgresBookingStore(BookingStore):
                     block.period.end_date,
                     block.active,
                 )
-        except ExclusionViolationError as error:
-            if error.constraint_name == "blocked_periods_no_overlap":
+        except PostgresError as error:
+            if (
+                isinstance(error, ExclusionViolationError)
+                and error.constraint_name == "blocked_periods_no_overlap"
+            ):
                 raise DatesUnavailable() from None
-            raise
+            raise BookingStoreError("Unable to persist the booking") from None
+        except (InterfaceError, OSError):
+            raise BookingStoreError("Unable to persist the booking") from None
         return booking

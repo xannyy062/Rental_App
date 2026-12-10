@@ -19,7 +19,7 @@ from rental_app.bookings.adapters.postgres_booking_store import PostgresBookingS
 from rental_app.bookings.domain.errors import DatesUnavailable
 from rental_app.bookings.domain.models import Booking, RentalTerms
 from rental_app.bookings.domain.values import DateRange, Money, RentalType
-from rental_app.bookings.ports import BookingStore
+from rental_app.bookings.ports import BookingStore, BookingStoreError
 
 ROOT = Path(__file__).resolve().parents[1]
 START = date(2030, 2, 1)
@@ -263,9 +263,10 @@ async def test_reserve_rolls_back_when_second_insert_violates_block_id(connectio
     first = await reserve(writer, listing.booking())
     second = listing.booking(BOUNDARY, END, block_id=first.blocked_period.id)
 
-    with pytest.raises(asyncpg.UniqueViolationError) as error:
+    with pytest.raises(BookingStoreError, match="Unable to persist the booking") as error:
         await reserve(writer, second)
-    assert error.value.constraint_name == "blocked_periods_pkey"
+    assert error.value.__cause__ is None
+    assert "blocked_periods_pkey" not in str(error.value)
     await assert_saved_ids(reader, listing.unit_id, [first])
 
 
@@ -326,3 +327,31 @@ async def test_two_concurrent_reserves_leave_only_one_booking_and_block(connecti
             await asyncio.sleep(0.01)
 
     await assert_saved_ids(challenger, listing.unit_id, [first])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("left", "right", "overlap"),
+    [
+        pytest.param(START, date(2030, 2, 2), False, id="touches-start"),
+        pytest.param(BOUNDARY, END, False, id="touches-end"),
+        pytest.param(START, date(2030, 2, 4), True, id="overlaps-start"),
+        pytest.param(date(2030, 2, 20), END, True, id="overlaps-end"),
+        pytest.param(date(2030, 2, 10), date(2030, 2, 20), True, id="inside"),
+        pytest.param(START, END, True, id="contains"),
+        pytest.param(date(2030, 2, 2), BOUNDARY, True, id="identical"),
+    ],
+)
+async def test_reserve_period_relationships(connections, left, right, overlap) -> None:
+    writer, reader = connections
+    listing = await insert_listing(writer)
+    async with writer.transaction():
+        await reserve(writer, listing.booking(start=date(2030, 2, 2)))
+        contender = listing.booking(left, right, "monthly")
+        if overlap:
+            with pytest.raises(DatesUnavailable):
+                await reserve(writer, contender)
+        else:
+            assert await reserve(writer, contender) == contender
+        # The second database connection cannot see the fixture transaction.
+        await assert_saved_ids(reader, listing.unit_id, [])
