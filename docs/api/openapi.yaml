@@ -227,10 +227,10 @@ paths:
                 display_name: {type: string, minLength: 1, maxLength: 100}
                 password: {type: string, format: password, minLength: 12, maxLength: 128, writeOnly: true}
             example:
-              email: tenant@example.test
+              email: tenant@example.net
               phone: '+70000000001'
               display_name: Демонстрационный пользователь
-              password: mock-passphrase-only
+              password: demo-example
       responses:
         '201':
           description: Аккаунт зарегистрирован, роль модератора не выдаётся.
@@ -243,7 +243,7 @@ paths:
               schema: {$ref: '#/components/schemas/MyAccount'}
               example:
                 id: 00000000-0000-4000-8000-000000000001
-                email: tenant@example.test
+                email: tenant@example.net
                 phone: '+70000000001'
                 display_name: Демонстрационный пользователь
                 status: ACTIVE
@@ -281,7 +281,7 @@ paths:
               properties:
                 email: {type: string, format: email, maxLength: 254}
                 password: {type: string, format: password, maxLength: 128, writeOnly: true}
-            example: {email: tenant@example.test, password: mock-passphrase-only}
+            example: {email: tenant@example.net, password: demo-example}
       responses:
         '200': &tokenResponse
           description: Access на 15 минут; refresh в отдельной cookie на 7 дней.
@@ -292,7 +292,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AccessToken'}
-              example: {access_token: mock-token-not-valid, token_type: Bearer, expires_in: 900}
+              example: {access_token: mock-jwt, token_type: Bearer, expires_in: 900}
         '400': {description: Некорректный JSON., content: *problemContent}
         '401': {description: Неверные учётные данные., content: *problemContent}
         '422': {description: Невалидные поля., content: *problemContent}
@@ -319,7 +319,7 @@ paths:
           required: true
           description: Разрешённый источник cookie-запроса.
           schema: {type: string, format: uri}
-          example: https://rental.example.test
+          example: https://rental.example.net
       responses:
         '200': *tokenResponse
         '401': {description: Нет действительного refresh-токена., content: *problemContent}
