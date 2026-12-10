@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -322,6 +323,14 @@ def test_v1_route_parity() -> None:
         if method in methods
     }
     assert actual == expected
+    resources = (ROOT / "docs" / "api" / "resources.md").read_text(encoding="utf-8")
+    design = {
+        (path, method.lower())
+        for method, path in re.findall(
+            r"`(GET|POST|PUT|DELETE|PATCH)`\s*\|\s*`(/v1/[^`]+)`", resources
+        )
+    }
+    assert design <= expected, sorted(design - expected)
     for path, method in expected:
         operation = CONTRACT.raw_schema["paths"][path][method]
         success = [
