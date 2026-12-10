@@ -877,6 +877,78 @@ paths:
         '422': {description: Невалидные поля., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/uploads:
+    post:
+      operationId: uploadListingPhoto
+      summary: Временно загрузить фотографию объявления
+      description: >
+        Активный аккаунт отправляет байты JPEG, PNG или WebP (до 5 МиБ).
+        Сервер проверяет фактический тип, преобразует изображение в JPEG
+        без метаданных и выдаёт идентификатор для последующей привязки.
+        До привязки загрузка приватна и действует 24 часа.
+      tags: [catalog]
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: {type: string, format: binary}
+            example: JPEG bytes
+          image/png:
+            schema: {type: string, format: binary}
+            example: PNG bytes
+          image/webp:
+            schema: {type: string, format: binary}
+            example: WebP bytes
+      responses:
+        '201':
+          description: Фото подготовлено и доступно только владельцу.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/uploads/00000000-0000-4000-8000-000000000650
+          content: &uploadMetadata
+            application/json:
+              schema: {$ref: '#/components/schemas/PhotoUpload'}
+              example:
+                id: 00000000-0000-4000-8000-000000000650
+                content_type: image/jpeg
+                width: 1200
+                height: 900
+                expires_at: '2032-01-09T15:00:00+06:00'
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '408': {description: Истекло время приёма данных., content: *problemContent}
+        '413': {description: Превышен допустимый размер., content: *problemContent}
+        '415': {description: Формат не разрешён или не соответствует содержимому., content: *problemContent}
+        '422': {description: Данные изображения повреждены или непригодны., content: *problemContent}
+        '429':
+          description: Достигнут лимит временных фотографий аккаунта.
+          headers:
+            Retry-After:
+              schema: {type: string}
+              example: '86400'
+          content: *problemContent
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/uploads/{id}:
+    get:
+      operationId: getMyPhotoUpload
+      summary: Получить сведения о своей загрузке по Location
+      tags: [catalog]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000650
+      responses:
+        '200': {description: Метаданные загрузки без закрытого содержимого., content: *uploadMetadata}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '404': {description: 'Загрузка отсутствует, истекла или принадлежит другому.', content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
 components:
   securitySchemes:
     accessToken:
@@ -1062,6 +1134,16 @@ components:
             outcome: {type: string, enum: [APPROVED, REJECTED, CHANGES_REQUESTED]}
             reason: {type: [string, 'null']}
             created_at: {type: string, format: date-time}
+    PhotoUpload:
+      type: object
+      additionalProperties: false
+      required: [id, content_type, width, height, expires_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        content_type: {type: string, const: image/jpeg}
+        width: {type: integer, minimum: 1, maximum: 1920}
+        height: {type: integer, minimum: 1, maximum: 1920}
+        expires_at: {type: string, format: date-time}
     Problem:
       type: object
       description: Единая ошибка RFC 9457, без секретов или внутренних деталей.
