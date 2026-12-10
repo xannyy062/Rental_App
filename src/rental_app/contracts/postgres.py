@@ -53,3 +53,48 @@ class PostgresContracts:
 
     async def read(self, booking_id: UUID, actor_id: UUID) -> Record | None:
         return await self.connection.fetchrow(READ_CONTRACT, booking_id, actor_id)
+
+    async def start_final(
+        self,
+        booking_id: UUID,
+        tenant_signed_at: datetime,
+        landlord_signed_at: datetime,
+        queued_at: datetime,
+    ) -> None:
+        row = await self.connection.fetchrow(
+            """
+            SELECT a.id, v.id AS version_id
+            FROM rental_agreements AS a JOIN bookings AS b ON b.id = a.booking_id
+            JOIN LATERAL (
+                SELECT id FROM contract_versions WHERE contract_id = a.id
+                ORDER BY version_number DESC LIMIT 1
+            ) AS v ON TRUE
+            WHERE b.id = $1 AND b.status = 'SIGNED' AND b.confirmed_at IS NOT NULL
+            FOR UPDATE OF a
+            """,
+            booking_id,
+        )
+        if row is None:
+            raise RuntimeError("Signed booking has no agreement version")
+        marks = json.dumps(
+            {
+                "tenant_signed_at": tenant_signed_at.isoformat(),
+                "landlord_signed_at": landlord_signed_at.isoformat(),
+            }
+        )
+        await self.connection.execute(
+            "UPDATE rental_agreements SET status = 'SIGNED' WHERE id = $1",
+            row["id"],
+        )
+        await self.connection.execute(
+            """
+            INSERT INTO pdf_generations
+                (id, contract_version_id, kind, status, next_attempt_at, signature_marks)
+            VALUES ($1,$2,'FINAL','GENERATING',$3,$4)
+            ON CONFLICT (contract_version_id,kind) DO NOTHING
+            """,
+            uuid4(),
+            row["version_id"],
+            queued_at,
+            marks,
+        )

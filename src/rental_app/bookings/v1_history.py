@@ -14,11 +14,11 @@ FIND_PARTICIPANT = """
     SELECT checked_in_at FROM bookings WHERE id = $1 AND ($2 = tenant_id OR $2 = landlord_id)
 """
 READ_CHANGES = """
-    SELECT id, old_status, new_status, created_at FROM booking_status_changes
+    SELECT id, old_status, new_status, created_at, reason FROM booking_status_changes
     WHERE booking_id = $1 ORDER BY created_at, id
 """
 FIND_CHANGE = """
-    SELECT c.id, c.old_status, c.new_status, c.created_at
+    SELECT c.id, c.old_status, c.new_status, c.created_at, c.reason
     FROM booking_status_changes AS c JOIN bookings AS b ON b.id = c.booking_id
     WHERE b.id = $1 AND c.id = $2 AND ($3 = b.tenant_id OR $3 = b.landlord_id)
 """
@@ -38,10 +38,13 @@ CONTRACT_INPUT = """
         'listing_id', b.listing_id, 'listing_version_id', b.listing_version_id,
         'start_date', b.start_date, 'end_date', b.end_date,
         'private_address', version.private_address,
+        'tenant_name', tenant.display_name, 'landlord_name', landlord.display_name,
         'checkin_at', b.checkin_at, 'checkout_at', b.checkout_at, 'confirmed_at', b.confirmed_at,
         'total_price', b.total_price::text, 'currency', b.currency, 'terms', b.rental_terms
     )
     FROM bookings AS b JOIN listing_versions AS version ON version.id = b.listing_version_id
+    JOIN accounts AS tenant ON tenant.id = b.tenant_id
+    JOIN accounts AS landlord ON landlord.id = b.landlord_id
     WHERE b.id = $1
 """
 RELEASE_DATES = """
@@ -53,7 +56,7 @@ INSERT_CHANGE = """
         id, booking_id, actor_id, old_status, new_status, created_at
     )
     VALUES ($1,$2,$3,'PENDING',$4,$5)
-    RETURNING id, old_status, new_status, created_at
+    RETURNING id, old_status, new_status, created_at, reason
 """
 
 

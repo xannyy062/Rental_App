@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, PostgresDsn, SecretStr, field_validator
@@ -21,6 +22,8 @@ class Settings(BaseSettings):
     booking_store: Literal["memory", "postgres"] = "memory"
     app_version: str = "0.0.0-dev"
     jwt_signing_secret: SecretStr | None = None
+    local_pdf_worker_enabled: bool = False
+    local_pdf_font_path: Path | None = None
     auth_allowed_origins: tuple[str, ...] = ("http://localhost:8080",)
 
     @field_validator("jwt_signing_secret")

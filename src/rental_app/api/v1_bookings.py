@@ -83,6 +83,7 @@ class BookingChange(BaseModel):
     old_status: BookingStatus | None
     new_status: BookingStatus
     created_at: datetime
+    reason: str | None = None
 
 
 class BookingChanges(BaseModel):

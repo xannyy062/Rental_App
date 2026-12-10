@@ -23,6 +23,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "duplicate-address": (409, "Owner already registered this address"),
     "dates-unavailable": (409, "Dates already booked"),
     "already-decided": (409, "Listing version already reviewed or superseded"),
+    "pdf-state": (409, "Contract PDF is not available in the requested state"),
     "booking-state": (409, "Booking transition is unavailable"),
     "listing-state": (409, "Listing cannot be published in its current state"),
     "photo-size": (413, "Photo exceeds upload limit"),
