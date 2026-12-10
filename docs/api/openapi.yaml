@@ -417,6 +417,48 @@ paths:
         '422': {description: Невалидный фильтр или курсор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
+    post:
+      operationId: createListing
+      summary: Создать жильё и отправить первую версию на модерацию
+      tags: [catalog]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InitialListing'}
+            example:
+              address: {city: Омск, street: Учебная, building: '1', apartment: '10'}
+              district: Центральный
+              rooms: 2
+              description: Учебное объявление
+              rules: Тишина вечером
+              tariffs: [{type: daily, rate: '2500.50'}]
+              availability: [{start: '2032-01-10', end: '2032-01-20'}]
+              photo_ids: [00000000-0000-4000-8000-000000000650]
+      responses: &submissionResponses
+        '201':
+          description: Создана новая версия в очереди модерации.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+              example: /v1/listings/00000000-0000-4000-8000-000000000101/versions/00000000-0000-4000-8000-000000000651
+          content: &ownerVersionContent
+            application/json:
+              schema: {$ref: '#/components/schemas/SubmittedListingVersion'}
+              example:
+                id: 00000000-0000-4000-8000-000000000651
+                listing_id: 00000000-0000-4000-8000-000000000101
+                moderation_status: PENDING_REVIEW
+                version_number: 1
+                created_at: '2032-01-09T15:00:00+06:00'
+        '400': {description: Некорректный JSON., content: *problemContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '404': {description: Объявление недоступно владельцу., content: *problemContent}
+        '409': {description: Адрес уже зарегистрирован тем же владельцем., content: *problemContent}
+        '422': {description: Невалидная форма или недоступная временная ссылка., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/listings/{id}:
     get:
       operationId: getPublicListing
@@ -447,6 +489,101 @@ paths:
                 longitude: null
                 tariffs: [{type: daily, rate: '2500.50', currency: RUB}]
         '404': {description: Объявление недоступно., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/photos/{photo_id}:
+    get:
+      operationId: getPublicListingPhoto
+      summary: Получить безопасную копию фото текущей одобренной версии
+      tags: [catalog]
+      security: []
+      parameters:
+        - *catalogId
+        - name: photo_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000650
+      responses:
+        '200':
+          description: JPEG без исходных метаданных.
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+              example: JPEG bytes
+        '404': {description: Фото не опубликовано., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/versions:
+    post:
+      operationId: createListingVersion
+      summary: Отправить изменённую версию на проверку и скрыть публикацию
+      tags: [catalog]
+      parameters:
+        - *catalogId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ListingVersionInput'}
+            example:
+              district: Центральный
+              rooms: 2
+              description: Исправленное описание
+              rules: Тишина вечером
+              tariffs: [{type: daily, rate: '2500.50'}]
+              availability: [{start: '2032-01-10', end: '2032-01-20'}]
+              photo_ids: [00000000-0000-4000-8000-000000000650]
+      responses: *submissionResponses
+  /v1/listings/{id}/versions/{version_id}:
+    get:
+      operationId: getSubmittedListingVersion
+      summary: Прочитать метаданные своей версии по Location
+      tags: [catalog]
+      parameters:
+        - *catalogId
+        - name: version_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000651
+      responses:
+        '200': {description: Метаданные версии объявления., content: *ownerVersionContent}
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '404': {description: Версия недоступна владельцу., content: *problemContent}
+        '422': {description: Невалидный идентификатор., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/versions/{version_id}/photos/{photo_id}:
+    get:
+      operationId: getSubmittedListingPhoto
+      summary: Получить нормализованное фото версии для владельца или модератора
+      tags: [catalog]
+      parameters:
+        - *catalogId
+        - name: version_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000651
+        - name: photo_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+          example: 00000000-0000-4000-8000-000000000650
+      responses:
+        '200':
+          description: Нормализованный JPEG для проверки.
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+              example: JPEG bytes
+        '401': {description: Нет действительного access-токена., content: *problemContent}
+        '403': {description: Аккаунт заблокирован., content: *problemContent}
+        '404': {description: Фото недоступно., content: *problemContent}
         '422': {description: Невалидный идентификатор., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
@@ -1036,11 +1173,92 @@ components:
     MoneyString:
       type: string
       pattern: '^[0-9]{1,12}\.[0-9]{2}$'
+    InitialListing:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/ListingVersionFields'
+        - type: object
+          required: [address]
+          properties:
+            address:
+              type: object
+              additionalProperties: false
+              required: [city, street, building, apartment]
+              properties:
+                city: {const: Омск}
+                street: {type: string, minLength: 1, maxLength: 120}
+                building: {type: string, minLength: 1, maxLength: 30}
+                apartment: {type: string, minLength: 1, maxLength: 20}
+    ListingVersionInput:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/ListingVersionFields'
+    ListingVersionFields:
+      type: object
+      required: [district, rooms, description, rules, tariffs, availability, photo_ids]
+      properties:
+        district: {type: string, minLength: 1, maxLength: 120}
+        rooms: {type: integer, minimum: 1, maximum: 30}
+        description: {type: string, minLength: 1, maxLength: 5000}
+        rules: {type: string, maxLength: 5000}
+        latitude: {type: [number, 'null'], minimum: -90, maximum: 90}
+        longitude: {type: [number, 'null'], minimum: -180, maximum: 180}
+        tariffs:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [type, rate]
+            properties:
+              type: {enum: [daily, monthly]}
+              rate: {$ref: '#/components/schemas/MoneyString'}
+        availability:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [start, end]
+            properties:
+              start: {type: string, format: date}
+              end: {type: string, format: date}
+        photo_ids:
+          type: array
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/UUID'}
+        amenity_ids:
+          type: array
+          maxItems: 40
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/UUID'}
+    SubmittedListingVersion:
+      type: object
+      additionalProperties: false
+      required: [id, listing_id, version_number, moderation_status, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        listing_id: {$ref: '#/components/schemas/UUID'}
+        version_number: {type: integer, minimum: 1}
+        moderation_status: {type: string}
+        created_at: {type: string, format: date-time}
     PublicListing:
       type: object
       additionalProperties: false
       required: [id, address, district, rooms, description, rules, latitude, longitude, tariffs]
       properties:
+        photo_ids:
+          type: array
+          items: {$ref: '#/components/schemas/UUID'}
+        amenity_codes:
+          type: array
+          items: {type: string}
         id: {$ref: '#/components/schemas/UUID'}
         address: {type: string}
         district: {type: string}
@@ -1069,13 +1287,16 @@ components:
     ModerationCandidate:
       type: object
       additionalProperties: false
-      required: [id, listing_id, district, description, possible_duplicate, created_at]
+      required: [id, listing_id, district, description, possible_duplicate, photo_ids, created_at]
       properties:
         id: {$ref: '#/components/schemas/UUID'}
         listing_id: {$ref: '#/components/schemas/UUID'}
         district: {type: string}
         description: {type: string}
         possible_duplicate: {type: boolean}
+        photo_ids:
+          type: array
+          items: {$ref: '#/components/schemas/UUID'}
         created_at: {type: string, format: date-time}
     BookingChange:
       type: object
