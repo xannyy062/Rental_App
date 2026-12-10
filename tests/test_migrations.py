@@ -298,3 +298,32 @@ def test_initial_schema_enforces_blocked_periods(migration_database: tuple[str, 
         asyncio.run(check_blocked_periods(dsn))
     finally:
         command.downgrade(config, "base")
+
+
+def test_tenant_booking_index_applies_and_rolls_back(
+    migration_database: tuple[str, Config],
+) -> None:
+    dsn, config = migration_database
+
+    async def has_index() -> bool:
+        connection = await asyncpg.connect(dsn)
+        try:
+            return bool(
+                await connection.fetchval(
+                    "SELECT to_regclass('public.bookings_tenant_created_id_idx') IS NOT NULL"
+                )
+            )
+        finally:
+            await connection.close()
+
+    command.upgrade(config, "0001")
+    try:
+        assert not asyncio.run(has_index())
+        command.upgrade(config, "0002")
+        assert asyncio.run(has_index())
+        command.downgrade(config, "0001")
+        assert not asyncio.run(has_index())
+        command.upgrade(config, "0002")
+        assert asyncio.run(has_index())
+    finally:
+        command.downgrade(config, "base")
