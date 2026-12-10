@@ -322,7 +322,7 @@ Booking и BlockedPeriod в ADR-0003 и назначению Unit of Work в C4.
 | Паттерн и категория | Проблема и участники | Проверка, преимущество и ограничение |
 | --- | --- | --- |
 | Strategy, поведенческий | [Модуль расчёта](../src/rental_app/bookings/domain/pricing.py) выбирает `daily_price` или `monthly_price` по `RentalType`. `RentalTerms` фиксирует рассчитанную сумму. | [Тесты стратегий](../tests/test_booking_pricing.py) вызывают формулы напрямую и временно добавляют стратегию. Алгоритмы независимы от сервиса. Ввод реального тарифа потребует расширения `RentalType`, таблицы и каталога. |
-| Factory, порождающий | [create_booking_service](../src/rental_app/bookings/api/dependencies.py) собирает учебных пользователей, каталог, хранилище, часы UTC, UUID и приёмник уведомлений. `create_app` выбирает стандартный или переданный экземпляр. | [HTTP-тесты](../tests/test_bookings_api.py) проверяют стандартную и явную сборку, изоляцию приложений, сохранение календаря между запросами и отсутствие маршрута в production. Фабрика описывает одну учебную конфигурацию. |
+| Factory, порождающий | [create_booking_service](../src/rental_app/bookings/bootstrap.py) собирает учебных пользователей, каталог, хранилище, часы UTC, UUID и приёмник уведомлений. `create_app` выбирает стандартный или переданный экземпляр. | [HTTP-тесты](../tests/test_bookings_api.py) проверяют стандартную и явную сборку, изоляцию приложений, сохранение календаря между запросами и отсутствие маршрута в production. Фабрика описывает одну учебную конфигурацию. |
 | Adapter, структурный | [BookingStore](../src/rental_app/bookings/ports/__init__.py) задаёт атомарный контракт, [InMemoryBookingStore](../src/rental_app/bookings/adapters/in_memory.py) реализует его, `BookingService` обращается к порту. | [Тесты сервиса](../tests/test_booking_service.py) подтверждают конкурентную запись, чтение часов под блокировкой и уведомление после записи. Защита действует в одном экземпляре приложения, в одном процессе. |
 
 Обе стратегии — чистые функции с общей сигнатурой `(DateRange, Decimal) -> Decimal`.
@@ -370,7 +370,8 @@ SMTP-клиент относится к инфраструктуре. Межмо
 согласованного публичного интерфейса. В текущем срезе таких зависимостей нет.
 
 `app.py` находится вне проверяемых бизнес-слоёв. Внутри модуля импорт конкретных
-адаптеров разрешён в `bookings/api/dependencies.py` для сборки сервиса.
+адаптеров для сборки сервиса в ЛР 3 выполнялся в `bookings/api/dependencies.py`.
+В ЛР 4А сборка перенесена в `bookings/bootstrap.py`, за пределы HTTP-слоя.
 `structlog` разрешён конкретному адаптеру уведомлений
 `bookings/adapters/notifications.py`.
 
@@ -433,7 +434,7 @@ src/rental_app/bookings/domain/models.py:94: forbidden identifier Reservation (g
 | Extract Function | Обработчик рассчитывал цену, плановые моменты и дедлайн | [pricing.py](../src/rental_app/bookings/domain/pricing.py), [rules.py](../src/rental_app/bookings/domain/rules.py) | Цена и дедлайн вычисляются отдельно из явных входных данных | `test_stay_price`, `test_response_window_is_capped_at_checkin` |
 | Replace Primitive with Object | Состояние заявки и стоимость хранились в модели HTTP-ответа | [Money и BookingStatus](../src/rental_app/bookings/domain/values.py), [Booking](../src/rental_app/bookings/domain/models.py) | Домен хранит типизированные деньги и статус, а сериализация остаётся в HTTP-слое | `test_money_rounds_half_up_and_compares_by_value`, `test_pending_booking_owns_matching_active_block` |
 | Move Function / Information Expert | HTTP-обработчик собирал снимок и сравнивал даты по сохранённому ответу | [models.py](../src/rental_app/bookings/domain/models.py), [in_memory.py](../src/rental_app/bookings/adapters/in_memory.py) | `RentalTerms` фиксирует цену, `Booking` создаёт блокировку, хранилище атомарно проверяет конфликты и записывает агрегат | `test_existing_booking_keeps_its_snapshot_when_catalog_changes`, `test_concurrent_service_requests_save_one_booking_and_publish_one_event` |
-| Внедрение зависимостей через конструктор | Часы, UUID, каталог, календарь и журнал были привязаны к обработчику и состоянию приложения | [BookingService](../src/rental_app/bookings/services/booking_service.py), [фабрика](../src/rental_app/bookings/api/dependencies.py) | Сценарий вызывается напрямую с независимыми зависимостями | `test_creates_pending_booking_with_injected_time_ids_and_terms` |
+| Внедрение зависимостей через конструктор | Часы, UUID, каталог, календарь и журнал были привязаны к обработчику и состоянию приложения | [BookingService](../src/rental_app/bookings/services/booking_service.py), [фабрика](../src/rental_app/bookings/bootstrap.py) | Сценарий вызывается напрямую с независимыми зависимостями | `test_creates_pending_booking_with_injected_time_ids_and_terms` |
 
 Тесты приведены в [доменном наборе](../tests/test_booking_domain.py) и
 [наборе сервиса](../tests/test_booking_service.py).

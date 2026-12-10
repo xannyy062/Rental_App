@@ -3,7 +3,7 @@
 Ревизия `0001` переносит из [ER-модели ЛР 2Г](model.mmd) восемь таблиц для
 создания заявки: профиль, жильё, объявление, версии, тарифы, периоды доступности,
 брони и блокировки. История переходов и остальные сущности остаются для следующих
-ревизий. Учебный маршрут ЛР 3 по-прежнему хранит брони в памяти.
+ревизий. Учебный маршрут по умолчанию хранит брони в памяти.
 
 - Периоды хранятся как календарные даты Омска. PostgreSQL хранит `daterange`
   в канонической полуоткрытой форме `[начало, конец)`. Ограничение
@@ -46,8 +46,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\check-lr
 `rental_migrations_test` в `MIGRATIONS_TEST_DATABASE_URL` и выполните
 `uv run --locked pytest -v tests/test_migrations.py`. Без этой переменной оба
 теста миграции пропускаются. Сценарий подтверждает ограничение на уровне
-PostgreSQL. Для полной проверки NFR-08 нужны 20 конкурентных запросов через
-приложение с PostgreSQL-хранилищем.
+PostgreSQL. Проверка 20 HTTP-запросов приведена ниже.
 
 ## Как проверить SQL-адаптер бронирований
 
@@ -70,3 +69,59 @@ Testcontainers запускает отдельный PostgreSQL 17.12, нака�
 транзакции запись пары защищена точкой сохранения. Владелец внешней транзакции
 решает, фиксировать ли её. При самостоятельном вызове обе записи фиксируются
 до возврата из `reserve`.
+
+## Демонстрация приложения с PostgreSQL
+
+В режиме `BOOKING_STORE=postgres` приложение открывает пул asyncpg в lifespan.
+Каждый вызов учебного сервиса получает своё соединение. После отмены HTTP-задачи
+соединение остаётся занятым до завершения операции рабочего потока, включая
+фиксацию или откат. Затем приложение возвращает соединение в пул.
+Учебный маршрут доступен в средах `development` и `test`.
+
+Для проверки на Windows запустите Docker Desktop в режиме Linux-контейнеров.
+Из корня репозитория выполните в PowerShell:
+
+```powershell
+$env:RUN_POSTGRES_APP_TESTS = '1'
+uv run --locked pytest -v -s tests/test_postgres_booking_app.py
+Remove-Item Env:RUN_POSTGRES_APP_TESTS
+```
+
+Тест создаёт отдельный проект Compose и применяет Alembic и синтетические данные.
+Он распределяет 20 параллельных `POST /bookings` поровну между двумя экземплярами
+API. На Windows и PostgreSQL 17.12 получены один HTTP 201, 19 HTTP 409,
+одна запись в `bookings` и одна активная запись в `blocked_periods`.
+После перезапуска обоих API повтор на каждом возвращает HTTP 409. Тест сверяет
+неизменность строк по идентификатору заявки и диапазону. Тестовый проект и его
+том удаляются при завершении.
+
+Чтобы оставить стенд запущенным для ручного показа:
+
+```powershell
+$compose = @('compose', '-f', 'compose.postgres.yaml')
+docker @compose up -d --wait db
+docker @compose build api
+docker @compose run -T --rm --no-deps api alembic upgrade head
+Get-Content -Raw .\scripts\seed-lr04-demo.sql |
+    docker @compose exec -T db psql -X -U rental -d rental_lr04_demo -v ON_ERROR_STOP=1
+docker @compose up -d --no-build --wait --scale api=2 api
+docker @compose port --index 1 api 8080
+docker @compose port --index 2 api 8080
+```
+
+Откройте `/docs` по любому из двух адресов `127.0.0.1:<порт>`. Используйте
+синтетические идентификаторы и пример запроса из [README](../../../README.md#учебное-бронирование),
+подставив выданный порт и свободные будущие даты. Команда `docker @compose down`
+останавливает стенд с сохранением тома. Флаг `--volumes` удаляет данные стенда.
+
+Для общего прогона на Windows включите оба набора PostgreSQL-тестов:
+
+```powershell
+$env:RUN_POSTGRES_TESTS = '1'
+$env:RUN_POSTGRES_APP_TESTS = '1'
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\check-lr04-migrations.ps1 -All
+Remove-Item Env:RUN_POSTGRES_TESTS, Env:RUN_POSTGRES_APP_TESTS
+```
+
+Локальный прогон с обоими наборами и флагом `-Offline` дал 202 успешных теста
+и 95,81% покрытия `src/`. Starlette выдал предупреждение о TestClient с `httpx`.

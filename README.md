@@ -49,7 +49,10 @@ curl.exe -i http://localhost:8080/version
 ## Учебное бронирование
 
 Запустите backend по инструкции выше с `ENVIRONMENT=development` или `ENVIRONMENT=test`.
-`POST /bookings` использует синтетический каталог и хранит заявки в памяти одного экземпляра приложения.
+`POST /bookings` использует синтетический каталог. По умолчанию `BOOKING_STORE=memory`
+хранит заявки в памяти одного экземпляра приложения. Для `BOOKING_STORE=postgres`
+используйте [стенд ЛР 4А](docs/architecture/data/data-notes.md#демонстрация-приложения-с-postgresql)
+с миграцией и синтетическими данными.
 Поле `tenant_id` имитирует идентификацию. В `production` маршрут отсутствует.
 Допустимые тарифы примера — `daily` и `monthly`.
 
