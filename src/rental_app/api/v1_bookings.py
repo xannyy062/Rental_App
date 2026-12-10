@@ -31,6 +31,12 @@ from rental_app.bookings.v1_booking import (
     RequestIntent,
     reserve,
 )
+from rental_app.bookings.v1_history import (
+    BookingHistory,
+    BookingNotFoundError,
+    LandlordRequiredError,
+    WrongBookingStateError,
+)
 from rental_app.bookings.v1_storage import PostgresBookingQueries
 
 type BookingRole = Literal["tenant", "landlord"]
@@ -68,6 +74,19 @@ class BookingSummary(BaseModel):
 class BookingPage(BaseModel):
     items: list[BookingSummary]
     next_cursor: str | None
+
+
+class BookingChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    old_status: BookingStatus | None
+    new_status: BookingStatus
+    created_at: datetime
+
+
+class BookingChanges(BaseModel):
+    items: list[BookingChange]
+    checked_in_at: datetime | None
 
 
 class BookingDetails(BookingSummary):
@@ -182,5 +201,55 @@ def create_v1_bookings_router(
                 "private_address": row["private_address"],
             }
         )
+
+    @router.post("/{id}/rejection", status_code=201)
+    async def reject_booking(id: UUID, request: Request, response: Response) -> BookingChange:
+        actor = await read_account(request, get_account_service())
+        try:
+            async with connections() as connection:
+                outcome = await BookingHistory(connection).reject(id, actor.id)
+        except BookingNotFoundError:
+            raise ApiProblemError("not-found") from None
+        except LandlordRequiredError:
+            raise ApiProblemError("forbidden") from None
+        except WrongBookingStateError:
+            raise ApiProblemError("booking-state") from None
+        except (BookingStoreError, PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        if outcome.expired:
+            # Expiration was committed before returning the conflict.
+            raise ApiProblemError("booking-state")
+        response.headers["Location"] = f"/v1/bookings/{id}/status-changes/{outcome.row['id']}"
+        return BookingChange.model_validate(dict(outcome.row))
+
+    @router.get("/{id}/status-changes")
+    async def booking_history(id: UUID, request: Request) -> BookingChanges:
+        actor = await read_account(request, get_account_service())
+        try:
+            async with (
+                connections() as connection,
+                connection.transaction(isolation="repeatable_read", readonly=True),
+            ):
+                checked_in, events = await BookingHistory(connection).read(id, actor.id)
+        except BookingNotFoundError:
+            raise ApiProblemError("not-found") from None
+        except (PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        return BookingChanges(
+            checked_in_at=checked_in,
+            items=[BookingChange.model_validate(dict(event)) for event in events],
+        )
+
+    @router.get("/{id}/status-changes/{change_id}")
+    async def read_booking_change(id: UUID, change_id: UUID, request: Request) -> BookingChange:
+        actor = await read_account(request, get_account_service())
+        try:
+            async with connections() as connection:
+                row = await BookingHistory(connection).change(id, change_id, actor.id)
+        except BookingNotFoundError:
+            raise ApiProblemError("not-found") from None
+        except (PostgresError, InterfaceError, OSError):
+            raise ApiProblemError("unavailable") from None
+        return BookingChange.model_validate(dict(row))
 
     return router
