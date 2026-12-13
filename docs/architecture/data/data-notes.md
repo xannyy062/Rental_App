@@ -98,10 +98,13 @@ API. На Windows и PostgreSQL 17.12 получены один HTTP 201, 19 HTT
 неизменность строк по идентификатору заявки и диапазону. Тестовый проект и его
 том удаляются при завершении.
 
-Чтобы оставить стенд запущенным для ручного показа:
+Для ручного показа запустите **новый одноразовый проект и том**.
+Не применяйте этот блок к существующей базе: для неё нужны этапы A–C
+из [ADR 0007](../../adr/0007-canonical-address-rollout.md).
 
 ```powershell
-$compose = @('compose', '-f', 'compose.postgres.yaml')
+$project = "rental-lr04-demo-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+$compose = @('compose', '-f', 'compose.postgres.yaml', '-p', $project)
 docker @compose up -d --wait db
 docker @compose build api
 docker @compose run -T --rm --no-deps api alembic upgrade head
