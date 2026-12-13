@@ -506,6 +506,175 @@ def test_public_catalog_and_moderation_use_postgresql(
     assert client.get(approve.headers["Location"], headers=reviewer).json()["outcome"] == "APPROVED"
 
 
+def test_catalog_filters_by_current_amenities_and_public_rating(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    dsn, client = accounts_client
+    catalog = "/v1/listings"
+    available = "00000000-0000-4000-8000-000000000101"
+    owner = "00000000-0000-4000-8000-000000000002"
+    unrated_owner = uuid4()
+    second, partial, unrated = uuid4(), uuid4(), uuid4()
+
+    async def seed_catalog() -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            for filename in ("seed-lr04-demo.sql", "seed-lr04-v1-catalog.sql"):
+                await connection.execute((ROOT / "scripts" / filename).read_text(encoding="utf-8"))
+            await connection.execute(
+                """
+                INSERT INTO accounts (id, email, phone, display_name, password_hash, status)
+                SELECT $1, 'unrated@example.test', phone, display_name, password_hash, status
+                FROM accounts WHERE id = $2::uuid;
+                """,
+                unrated_owner,
+                owner,
+            )
+            await connection.execute(
+                "UPDATE listings SET created_at='2031-12-02' WHERE id = $1::uuid", available
+            )
+            await connection.execute(
+                """
+                INSERT INTO listing_amenities (listing_version_id, amenity_id)
+                SELECT v.id, a.id FROM listing_versions AS v CROSS JOIN amenities AS a
+                WHERE v.listing_id = $1::uuid AND a.code IN ('wifi', 'parking')
+                """,
+                available,
+            )
+            for listing_id, landlord, day, versions in (
+                (second, owner, 1, (["wifi", "parking"],)),
+                (partial, owner, 3, (["wifi", "parking"], ["wifi"])),
+                (unrated, unrated_owner, 4, (["wifi", "parking"],)),
+            ):
+                await connection.execute(
+                    """
+                    WITH unit AS (
+                        INSERT INTO rental_units (
+                            id, landlord_id, city, street, building, apartment, normalized_address
+                        ) VALUES (gen_random_uuid(), $1::uuid, 'Omsk', 'Fixtures', $2, '1', $2)
+                        RETURNING id
+                    )
+                    INSERT INTO listings (
+                        id, availability_unit_id, landlord_id, visibility, created_at
+                    )
+                    SELECT $3, unit.id, $1, 'PUBLISHED', make_date(2031, 12, $4) FROM unit
+                    """,
+                    landlord,
+                    f"{day}",
+                    listing_id,
+                    day,
+                )
+                for number, codes in enumerate(versions, 1):
+                    version = uuid4()
+                    await connection.execute(
+                        """
+                        INSERT INTO listing_versions (
+                            id, listing_id, version_number, moderation_status, public_address,
+                            private_address, district, rooms, description, rules
+                        ) VALUES (
+                            $1, $2, $3, 'APPROVED', 'Demo', 'Demo, apt 1', 'Demo', 1, 'Demo', ''
+                        )
+                        """,
+                        version,
+                        listing_id,
+                        number,
+                    )
+                    await connection.execute(
+                        """
+                        INSERT INTO rental_tariffs (
+                            id, listing_version_id, rental_type, rate, currency
+                        )
+                        VALUES (gen_random_uuid(), $1, 'daily', 2500.50, 'RUB')
+                        """,
+                        version,
+                    )
+                    await connection.execute(
+                        """
+                        INSERT INTO listing_amenities (listing_version_id, amenity_id)
+                        SELECT $1, id FROM amenities WHERE code = ANY($2::text[])
+                        """,
+                        version,
+                        codes,
+                    )
+            await connection.execute(
+                """
+                WITH finished AS (
+                    INSERT INTO bookings (
+                        id, listing_id, listing_version_id, availability_unit_id, tenant_id,
+                        landlord_id, start_date, end_date, status, total_price, currency,
+                        rental_terms, rental_tariff_id, deadline_at, checkin_at, checkout_at,
+                        created_at
+                    )
+                    SELECT gen_random_uuid(), l.id, v.id, l.availability_unit_id, tenant.id,
+                        l.landlord_id, DATE '2031-11-01', DATE '2031-11-02', 'COMPLETED',
+                        t.rate, t.currency, '{}'::jsonb, t.id, '2031-11-01', '2031-11-01',
+                        '2031-11-02', '2031-10-30'
+                    FROM listings AS l JOIN listing_versions AS v ON v.listing_id = l.id
+                    JOIN rental_tariffs AS t ON t.listing_version_id = v.id
+                    CROSS JOIN accounts AS tenant CROSS JOIN generate_series(1, 3)
+                    WHERE l.id = $1::uuid AND t.rental_type = 'daily'
+                        AND tenant.email = 'tenant@example.test'
+                    RETURNING id, tenant_id, landlord_id
+                )
+                INSERT INTO reviews (id, booking_id, author_id, recipient_id, rating)
+                SELECT gen_random_uuid(), id, tenant_id, landlord_id,
+                    CASE WHEN row_number() OVER (ORDER BY id) = 1 THEN 4 ELSE 5 END
+                FROM finished
+                """,
+                available,
+            )
+        finally:
+            await connection.close()
+
+    def listing_ids(response: Response) -> list[str]:
+        assert response.status_code == 200, response.text
+        return [row["id"] for row in response.json()["items"]]
+
+    asyncio.run(seed_catalog())
+    both = [("amenity", "wifi"), ("amenity", "parking")]
+    all_filters = [*both, ("min_rating", "4.67")]
+    assert client.get(f"/v1/accounts/{owner}/reviews").json()["average_rating"] == 4.67
+    assert listing_ids(client.get(catalog)) == [str(unrated), str(partial), available, str(second)]
+    assert listing_ids(client.get(catalog, params=both)) == [str(unrated), available, str(second)]
+    matching = client.get(catalog, params=all_filters)
+    verify_contract(catalog, "GET", matching)
+    assert listing_ids(matching) == [available, str(second)]
+    assert listing_ids(client.get(catalog, params={"min_rating": "4.68"})) == []
+    assert listing_ids(client.get(catalog, params={"amenity": "not_in_directory"})) == []
+
+    dates = [("start_date", "2032-01-09"), ("end_date", "2032-01-15")]
+    assert listing_ids(client.get(catalog, params=[*all_filters, *dates])) == [available]
+
+    page = client.get(catalog, params=[*both, ("min_rating", "4"), ("limit", "1")])
+    assert listing_ids(page) == [available]
+    cursor = page.json()["next_cursor"]
+    assert cursor
+    equivalent = [*reversed(both), ("amenity", "parking"), ("min_rating", "4.0")]
+    assert listing_ids(client.get(catalog, params=[*equivalent, ("cursor", cursor)])) == [
+        str(second)
+    ]
+    for changed in ([both[0], ("min_rating", "4")], [*both, ("min_rating", "4.25")]):
+        refused_cursor = client.get(catalog, params=[*changed, ("cursor", cursor)])
+        assert refused_cursor.status_code == 422
+        assert {"field": "query.cursor", "code": "invalid_cursor"} in refused_cursor.json()[
+            "errors"
+        ]
+
+    invalid_filters = (
+        [("amenity", "")],
+        [("amenity", "Wi-Fi")],
+        [("amenity", "wifi")] * 21,
+        [("min_rating", "0.99")],
+        [("min_rating", "5.01")],
+        [("min_rating", "4.671")],
+        [("min_rating", "not-a-rating")],
+    )
+    for params in invalid_filters:
+        refused = client.get(catalog, params=params)
+        assert refused.status_code == 422, (params, refused.text)
+        verify_contract(catalog, "GET", refused)
+
+
 def test_rejection_commits_expiration_or_releases_dates_with_known_history(
     accounts_client: tuple[str, TestClient],
 ) -> None:

@@ -28,6 +28,9 @@ type Outcome = Literal["APPROVED", "REJECTED", "CHANGES_REQUESTED"]
 type Limit = Annotated[int, Query(ge=1, le=100)]
 type Cursor = Annotated[str | None, Query(min_length=1, max_length=256)]
 type Rate = Annotated[str | None, Query(pattern=r"^[0-9]{1,12}\.[0-9]{2}$")]
+type AmenityCode = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
+type Amenities = Annotated[list[AmenityCode] | None, Query(min_length=1, max_length=20)]
+type MinimumRating = Annotated[Decimal | None, Query(ge=1, le=5, decimal_places=2)]
 
 
 class Tariff(BaseModel):
@@ -176,6 +179,8 @@ def create_catalog_router(
         max_rate: Rate = None,
         start_date: date | None = None,
         end_date: date | None = None,
+        amenity: Amenities = None,
+        min_rating: MinimumRating = None,
         limit: Limit = 20,
         cursor: Cursor = None,
     ) -> CatalogPage:
@@ -186,7 +191,17 @@ def create_catalog_router(
             raise ApiProblemError(
                 "validation", errors=[{"field": "query.max_rate", "code": "invalid_price_range"}]
             )
-        search = Search(district, rooms, rental_type, minimum, maximum, start_date, end_date)
+        search = Search(
+            district=district,
+            rooms=rooms,
+            rental_type=rental_type,
+            minimum_rate=minimum,
+            maximum_rate=maximum,
+            start=start_date,
+            end=end_date,
+            amenity_codes=tuple(sorted(set(amenity or ()))),
+            minimum_rating=None if min_rating is None else min_rating.quantize(Decimal("0.01")),
+        )
         scope = f"catalog:{search!r}"
         position = None if cursor is None else cursors.read(scope, cursor)
         try:

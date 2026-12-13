@@ -10,7 +10,7 @@ from asyncpg import Connection, Record
 from rental_app.catalog.policy import ModeratorRequiredError, ReviewState
 
 CURRENT_LISTING = """
-    SELECT l.id, l.created_at, l.availability_unit_id, v.id AS version_id,
+    SELECT l.id, l.created_at, l.availability_unit_id, v.id AS version_id, l.landlord_id,
            v.public_address, v.district, v.rooms, v.description, v.rules, v.latitude, v.longitude
     FROM listings AS l JOIN accounts AS owner ON owner.id = l.landlord_id
     JOIN LATERAL (
@@ -51,8 +51,17 @@ PUBLIC_CATALOG = f"""
                     AND blocked.period && daterange($6,$7,'[)')
             )
         ))
+        AND (cardinality($10::text[]) = 0 OR (
+            SELECT count(*)
+            FROM listing_amenities AS la JOIN amenities AS a ON a.id = la.amenity_id
+            WHERE la.listing_version_id = current.version_id AND a.code = ANY($10)
+        ) = cardinality($10))
+        AND ($11::numeric IS NULL OR (
+            SELECT round(avg(r.rating), 2) FROM reviews AS r
+            WHERE r.recipient_id = current.landlord_id
+        ) >= $11)
         AND ($8::timestamptz IS NULL OR (created_at, id) < ($8, $9))
-    ORDER BY created_at DESC, id DESC LIMIT $10
+    ORDER BY created_at DESC, id DESC LIMIT $12
 """
 PUBLIC_DETAILS = f"""
     WITH current AS ({CURRENT_LISTING})
@@ -154,6 +163,8 @@ class Search:
     maximum_rate: Decimal | None
     start: date | None
     end: date | None
+    amenity_codes: tuple[str, ...]
+    minimum_rating: Decimal | None
 
 
 class MissingListingVersionError(ValueError):
@@ -179,6 +190,8 @@ class CatalogPostgres:
             search.end,
             stamp,
             identifier,
+            search.amenity_codes,
+            search.minimum_rating,
             limit,
         )
 
