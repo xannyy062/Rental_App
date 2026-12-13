@@ -9,6 +9,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 
 ROOT = Path(__file__).resolve().parents[1]
 DISABLED_HASH = "$argon2id$v=19$m=32768,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$" + "A" * 43
@@ -549,6 +550,146 @@ def test_canonical_address_expand_and_backfill(migration_database: tuple[str, Co
         asyncio.run(verify_after_backfill(landlord, old_id))
         command.downgrade(config, "0016")
         asyncio.run(verify_restored_legacy(landlord))
+    finally:
+        command.downgrade(config, "base")
+
+
+def test_canonical_address_cutover_contract_and_rollback(
+    migration_database: tuple[str, Config],
+) -> None:
+    dsn, config = migration_database
+    start, end = date(2030, 1, 10), date(2030, 1, 12)
+
+    async def cutover() -> tuple[UUID, UUID, UUID]:
+        conn = await asyncpg.connect(dsn)
+        try:
+            landlord, tenant = await insert_account(conn), await insert_account(conn)
+            legacy = await insert_listing(conn, landlord, "1")
+            listing = await insert_listing(conn, landlord, "2", canonical=True)
+            tariff = await insert_tariff(conn, listing, 1, "daily")
+            booking = await insert_booking(conn, tariff, tenant, start, end)
+            await insert_block(conn, booking)
+            unit = await conn.fetchval(
+                "SELECT availability_unit_id FROM listings WHERE id = $1", listing
+            )
+            assert unit is not None
+            assert await conn.fetchval(
+                "SELECT bool_and(normalized_address = canonical_address) FROM rental_units"
+            )
+            await conn.execute(
+                "UPDATE rental_units SET canonical_address = 'omsk|demo|1|02' WHERE id = $1", unit
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT normalized_address FROM rental_units WHERE id = $1", unit
+                )
+                == "omsk|demo|1|02"
+            )
+            with pytest.raises(asyncpg.CheckViolationError, match="Conflicting"):
+                await conn.execute(
+                    "UPDATE rental_units SET normalized_address = 'old', canonical_address = 'new' "
+                    "WHERE id = $1",
+                    unit,
+                )
+            with pytest.raises(asyncpg.UniqueViolationError):
+                await insert_listing(conn, landlord, "1", canonical=True)
+
+            # Simulate an interrupted/manual cutover, never on a shared DB.
+            await conn.execute(
+                "ALTER TABLE rental_units DISABLE TRIGGER rental_unit_address_bridge"
+            )
+            await conn.execute(
+                "UPDATE rental_units SET canonical_address = 'mismatched' "
+                "WHERE id = (SELECT availability_unit_id FROM listings WHERE id = $1)",
+                legacy,
+            )
+            await conn.execute("ALTER TABLE rental_units ENABLE TRIGGER rental_unit_address_bridge")
+            return landlord, unit, booking
+        finally:
+            await conn.close()
+
+    async def repair_after_rejected_contract() -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0018"
+            assert (
+                await conn.execute(
+                    "UPDATE rental_units SET canonical_address = normalized_address "
+                    "WHERE canonical_address = 'mismatched'"
+                )
+                == "UPDATE 1"
+            )
+        finally:
+            await conn.close()
+
+    async def verify_contract(
+        landlord: UUID, unit: UUID, booking: UUID, *, create_new: bool
+    ) -> UUID | None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert (
+                await conn.fetchval(
+                    """
+                SELECT b.availability_unit_id
+                FROM bookings b JOIN blocked_periods p ON p.booking_id = b.id
+                JOIN rental_units u ON u.id = b.availability_unit_id
+                WHERE b.id = $1 AND p.availability_unit_id = u.id AND p.active
+                  AND u.canonical_address = 'omsk|demo|1|02' AND u.building_part IS NULL
+                """,
+                    booking,
+                )
+                == unit
+            )
+            assert not await conn.fetchval("SELECT to_regprocedure('mirror_rental_unit_address()')")
+            with pytest.raises(asyncpg.UndefinedColumnError):
+                await conn.execute("SELECT normalized_address FROM rental_units")
+            with pytest.raises(asyncpg.UniqueViolationError) as duplicate:
+                await insert_listing(conn, landlord, "02", canonical=True)
+            assert duplicate.value.constraint_name == "rental_units_canonical_address_unique"
+            if create_new:
+                new_listing = await insert_listing(conn, landlord, "3", canonical=True)
+                return await conn.fetchval(
+                    "SELECT availability_unit_id FROM listings WHERE id = $1", new_listing
+                )
+            return None
+        finally:
+            await conn.close()
+
+    async def verify_rollback(landlord: UUID, new_unit: UUID) -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert await conn.fetchval(
+                """
+                SELECT normalized_address = canonical_address
+                    AND canonical_address = 'omsk|demo|1|3'
+                FROM rental_units WHERE id = $1
+                """,
+                new_unit,
+            )
+            await insert_listing(conn, landlord, "4")
+            assert (
+                await conn.fetchval(
+                    "SELECT canonical_address FROM rental_units "
+                    "WHERE normalized_address = 'omsk|demo|1|4'"
+                )
+                == "omsk|demo|1|4"
+            )
+        finally:
+            await conn.close()
+
+    command.upgrade(config, "0018")
+    try:
+        landlord, unit, booking = asyncio.run(cutover())
+        with pytest.raises(DBAPIError, match="not ready for contract"):
+            command.upgrade(config, "0019")
+        asyncio.run(repair_after_rejected_contract())
+        command.upgrade(config, "0019")
+        new_unit = asyncio.run(verify_contract(landlord, unit, booking, create_new=True))
+        assert new_unit is not None
+        command.downgrade(config, "0018")
+        asyncio.run(verify_rollback(landlord, new_unit))
+        command.upgrade(config, "0019")
+        asyncio.run(verify_contract(landlord, unit, booking, create_new=False))
     finally:
         command.downgrade(config, "base")
 
