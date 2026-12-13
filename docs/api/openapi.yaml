@@ -393,6 +393,28 @@ paths:
           in: query
           schema: {type: string, format: date}
           example: '2032-01-15'
+        - name: amenity
+          in: query
+          description: >
+            Повторяемые коды из /v1/amenities. Объявление должно иметь все указанные
+            удобства в текущей версии; дубликаты игнорируются. Неизвестный допустимый
+            код даёт пустой результат. Без параметра фильтр отключён.
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 20
+            items: {type: string, pattern: '^[a-z][a-z0-9_]{0,39}$'}
+          example: [wifi, parking]
+        - name: min_rating
+          in: query
+          description: >
+            Минимальный публичный рейтинг рентье (включительно), до двух знаков после
+            запятой. При заданном пороге объявления рентье без отзывов исключаются.
+            Без параметра фильтр отключён.
+          schema: {type: number, minimum: 1, maximum: 5, multipleOf: 0.01}
+          example: 4.5
         - &catalogLimit
           name: limit
           in: query
