@@ -6,7 +6,7 @@ VALUES
     ('00000000-0000-4000-8000-000000000002', 'landlord@example.test', 'demo', 'Demo landlord', '$argon2id$v=19$m=32768,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'ACTIVE')
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO rental_units (id, landlord_id, city, street, building, apartment, normalized_address)
+INSERT INTO rental_units (id, landlord_id, city, street, building, apartment, canonical_address)
 VALUES ('00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000002',
     'Omsk', 'Demo', '1', '1', 'omsk|demo|1|1')
 ON CONFLICT (id) DO NOTHING;

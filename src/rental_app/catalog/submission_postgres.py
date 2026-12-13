@@ -34,7 +34,7 @@ class PostgresSubmissions:
                     await self.connection.execute(
                         """
                         INSERT INTO rental_units
-                            (id, landlord_id, city, street, building, apartment, normalized_address)
+                            (id, landlord_id, city, street, building, apartment, canonical_address)
                         VALUES ($1,$2,'Омск',$3,$4,$5,$6)
                         """,
                         unit_id,
@@ -45,7 +45,10 @@ class PostgresSubmissions:
                         address.normalized,
                     )
                 except UniqueViolationError as exc:
-                    if exc.constraint_name == "rental_units_address_unique":
+                    if exc.constraint_name in {
+                        "rental_units_address_unique",
+                        "rental_units_canonical_address_unique",
+                    }:
                         raise DuplicateAddressError from exc
                     raise
                 await self.connection.execute(
