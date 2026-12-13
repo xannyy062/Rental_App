@@ -405,3 +405,53 @@ def test_status_history_expansion_backfills_only_verified_pending_facts(
         asyncio.run(verify(pending, confirmed, expanded=True))
     finally:
         command.downgrade(config, "base")
+
+
+def test_address_expand_preserves_legacy_writes(migration_database: tuple[str, Config]) -> None:
+    dsn, config = migration_database
+
+    async def write(*, expanded: bool) -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            if expanded:
+                assert (
+                    await conn.fetchval(
+                        "SELECT count(*) FROM rental_units WHERE canonical_address IS NULL"
+                    )
+                    == 1
+                )
+            owner = await insert_account(conn)
+            await insert_listing(conn, owner, "1")
+            if expanded:
+                await conn.execute(
+                    "UPDATE rental_units SET normalized_address = 'omsk|demo|1|01' "
+                    "WHERE landlord_id = $1",
+                    owner,
+                )
+                assert (
+                    await conn.fetchval(
+                        "SELECT canonical_address FROM rental_units WHERE landlord_id = $1", owner
+                    )
+                    == "omsk|demo|1|01"
+                )
+            else:
+                assert not await conn.fetchval(
+                    """
+                    SELECT EXISTS (
+                        SELECT FROM information_schema.columns WHERE table_name = 'rental_units'
+                            AND column_name = 'canonical_address'
+                    )
+                    """
+                )
+        finally:
+            await conn.close()
+
+    command.upgrade(config, "0016")
+    try:
+        asyncio.run(write(expanded=False))
+        command.upgrade(config, "0017")
+        asyncio.run(write(expanded=True))
+        command.downgrade(config, "0016")
+        asyncio.run(write(expanded=False))
+    finally:
+        command.downgrade(config, "base")
