@@ -10,6 +10,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
+from rental_app.api.problems import SECURITY_HEADERS
 from rental_app.logging import mark_request_failure_logged
 
 REQUEST_ID_HEADER = "X-Request-Id"
@@ -64,7 +65,11 @@ class RequestContextMiddleware:
             nonlocal status_code
             if message["type"] == "http.response.start":
                 status_code = message["status"]
-                MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
+                headers = MutableHeaders(scope=message)
+                headers[REQUEST_ID_HEADER] = request_id
+                if scope["path"].startswith("/v1/"):
+                    for key, value in SECURITY_HEADERS.items():
+                        headers[key] = value
             await send(message)
 
         try:

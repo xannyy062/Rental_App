@@ -129,9 +129,14 @@ jobs:
         run: uv run pytest --noconftest tests/test_architecture.py -k boundaries
       - name: Language
         run: uv run pytest --noconftest tests/test_architecture.py -k language
+      - name: Prepare disposable account-test database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.migrations-db.id }}
+        run: docker exec "$POSTGRES_CONTAINER" createdb -U rental rental_accounts_test
       - name: Run tests with coverage and PostgreSQL integration
         env:
           MIGRATIONS_TEST_DATABASE_URL: postgresql://rental:rental_test@127.0.0.1:${{ job.services.migrations-db.ports[5432] }}/rental_migrations_test
+          ACCOUNTS_TEST_DATABASE_URL: postgresql://rental:rental_test@127.0.0.1:${{ job.services.migrations-db.ports[5432] }}/rental_accounts_test
           RUN_POSTGRES_TESTS: "1"
           RUN_POSTGRES_APP_TESTS: "1"
         run: uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=70
@@ -148,6 +153,10 @@ jobs:
           persist-credentials: false
       - name: Validate Compose configuration
         run: docker compose config --quiet
+      - name: Validate local versioned API Compose
+        run: |
+          JWT_SIGNING_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
+            docker compose -f compose.v1.yaml config --quiet
       - name: Build Docker image
         run: docker build --tag rental-app:ci --build-arg "APP_VERSION=$APP_VERSION" .
       - name: Start smoke test container
