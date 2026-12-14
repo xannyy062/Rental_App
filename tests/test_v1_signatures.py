@@ -5,15 +5,17 @@ import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 from fastapi.testclient import TestClient
 from test_v1_accounts import REGISTRATION, ROOT, SIGNING_SECRET, accounts_client, verify_contract
 
+from rental_app.bookings.lifecycle import advance_one
 from rental_app.contracts.code_delivery import deliver_one
 from rental_app.contracts.pdf_jobs import process_one
 from rental_app.contracts.pdf_render import resolve_font
@@ -22,7 +24,7 @@ from rental_app.contracts.signatures import CodeSecrets
 __all__ = ["accounts_client"]
 
 
-def test_two_parties_sign_one_version_and_finalize(
+def test_two_parties_sign_then_settle_and_complete(
     accounts_client: tuple[str, TestClient], tmp_path: Path
 ) -> None:
     dsn, client = accounts_client
@@ -168,3 +170,30 @@ def test_two_parties_sign_one_version_and_finalize(
     final = client.get(f"{booking}/contract/pdf?kind=FINAL", headers=renter)
     assert final.headers["content-type"] == "application/pdf"
     assert final.content.startswith(b"%PDF-")
+
+    async def times() -> tuple[datetime, datetime]:
+        async with connections() as connection:
+            row = await connection.fetchrow(
+                "SELECT checkin_at, checkout_at FROM bookings WHERE id=$1", UUID(booking_id)
+            )
+        assert row is not None
+        return row["checkin_at"], row["checkout_at"]
+
+    checkin, checkout = asyncio.run(times())
+    tick = timedelta(microseconds=1)
+    payment = f"{booking}/payment"
+
+    assert not asyncio.run(advance_one(connections, at=checkin - tick))
+    assert client.get(payment, headers=renter).json()["status"] == "HELD"
+    assert asyncio.run(advance_one(connections, at=checkin))
+    assert client.get(booking, headers=owner).json()["status"] == "SIGNED"
+    assert client.get(payment, headers=owner).json()["status"] == "PAID_OUT"
+    assert not asyncio.run(advance_one(connections, at=checkin + tick))
+
+    assert not asyncio.run(advance_one(connections, at=checkout - tick))
+    assert client.get(booking, headers=owner).json()["status"] == "SIGNED"
+    assert asyncio.run(advance_one(connections, at=checkout))
+    assert client.get(booking, headers=renter).json()["status"] == "COMPLETED"
+    assert not asyncio.run(advance_one(connections, at=checkout + tick))
+    records = client.get(f"{payment}/operations", headers=owner).json()["items"]
+    assert sorted(row["operation"] for row in records) == ["COMMISSION", "HOLD", "PAYOUT"]

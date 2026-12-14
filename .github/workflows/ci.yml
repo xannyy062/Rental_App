@@ -109,6 +109,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
@@ -129,6 +130,25 @@ jobs:
         run: uv run pytest --noconftest tests/test_architecture.py -k boundaries
       - name: Language
         run: uv run pytest --noconftest tests/test_architecture.py -k language
+      - name: Fast branch coverage and randomized test order
+        run: |
+          timeout 60s uv run --locked pytest -m fast --randomly-seed=${{ github.run_id }} \
+            --cov=rental_app.bookings.domain --cov-branch --cov-report=json:"$RUNNER_TEMP/fast-coverage.json"
+          uv run --locked python scripts/check-lr05-branches.py "$RUNNER_TEMP/fast-coverage.json"
+      - name: Must evidence links
+        run: uv run --locked python scripts/check-lr05-traceability.py
+      - name: Focused mutation gate
+        run: uv run --locked python scripts/check-lr05-mutations.py
+      - name: Locked runtime dependency audit
+        run: |
+          uv export --locked --no-dev --no-hashes --no-emit-project -o "$RUNNER_TEMP/lr05-requirements.txt"
+          uvx pip-audit@2.10.1 --no-deps --disable-pip -r "$RUNNER_TEMP/lr05-requirements.txt"
+      - name: Redacted secret scan of full Git history
+        run: >-
+          docker run --rm -v "${{ github.workspace }}:/repo:ro"
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
+          ghcr.io/gitleaks/gitleaks:v8.24.2 git
+          --redact=100 --log-opts=--all /repo
       - name: Prepare disposable account-test database
         env:
           POSTGRES_CONTAINER: ${{ job.services.migrations-db.id }}
@@ -139,7 +159,10 @@ jobs:
           ACCOUNTS_TEST_DATABASE_URL: postgresql://rental:rental_test@127.0.0.1:${{ job.services.migrations-db.ports[5432] }}/rental_accounts_test
           RUN_POSTGRES_TESTS: "1"
           RUN_POSTGRES_APP_TESTS: "1"
-        run: uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=70
+        run: |
+          uv run --locked pytest --randomly-seed=${{ github.run_id }} --cov=src --cov-branch \
+            --cov-report=term-missing --cov-report=json:"$RUNNER_TEMP/backend-coverage.json"
+          uv run --locked python scripts/check-lr05-branches.py "$RUNNER_TEMP/backend-coverage.json"
 
   image:
     name: Docker image builds

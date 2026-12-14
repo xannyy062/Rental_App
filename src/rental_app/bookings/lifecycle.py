@@ -1,6 +1,7 @@
 """Bounded worker for contractual deadlines and virtual settlement."""
 
 import asyncio
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
@@ -26,10 +27,10 @@ PAYABLE = """
 NEXT_DEAL = f"""
     SELECT b.*
     FROM bookings AS b
-    WHERE (b.status IN ('PENDING','CONFIRMED','PAID') AND b.deadline_at <= clock_timestamp())
+    WHERE (b.status IN ('PENDING','CONFIRMED','PAID') AND b.deadline_at <= $1)
        OR (b.status='SIGNED' AND (
-          (b.checked_in_at IS NULL AND b.checkin_at <= clock_timestamp())
-          OR b.checkout_at <= clock_timestamp()
+          (b.checked_in_at IS NULL AND b.checkin_at <= $1)
+          OR b.checkout_at <= $1
           OR ({PAYABLE})
        ))
        OR (b.status='COMPLETED' AND ({PAYABLE}))
@@ -37,13 +38,14 @@ NEXT_DEAL = f"""
 """
 
 
-async def advance_one(connections: Connections) -> bool:
+async def advance_one(connections: Connections, *, at: datetime | None = None) -> bool:
     async with connections() as connection, connection.transaction():
-        deal = await connection.fetchrow(NEXT_DEAL)
+        # Use the same instant to select work and apply transitions.
+        instant = at if at is not None else await connection.fetchval("SELECT clock_timestamp()")
+        deal = await connection.fetchrow(NEXT_DEAL, instant)
         if deal is None:
             return False
         payments = BookingPayments(connection)
-        instant = await connection.fetchval("SELECT clock_timestamp()")
         if await payments.expire(deal, instant) is not None:
             return True
         if deal["status"] == "SIGNED":
