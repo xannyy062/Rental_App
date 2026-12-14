@@ -281,7 +281,25 @@ def test_versioned_bookings_persist_and_scope_access(
         execute("UPDATE bookings SET confirmed_at = now() WHERE id = $1::uuid", first_body["id"])
     )
     assert "private_address" in client.get(location, headers=actor).json()
-    assert client.get(location, headers=stranger).status_code == 404
+    # NFR-03: 10 private operations x two classes of non-participant.
+    operations = (
+        ("GET", ""),
+        ("GET", "/status-changes"),
+        ("GET", f"/status-changes/{uuid4()}"),
+        ("GET", "/payment"),
+        ("GET", "/payment/operations"),
+        ("GET", "/contract"),
+        ("GET", "/contract/pdf?kind=INITIAL"),
+        ("GET", "/contract/signatures"),
+        ("GET", f"/contract/signatures/{uuid4()}"),
+        ("POST", "/confirmation"),
+    )
+    for method, suffix in operations:
+        for actor_headers, status in (({}, 401), (stranger, 404)):
+            denied = client.request(method, f"{location}{suffix}", headers=actor_headers)
+            assert denied.status_code == status, (method, suffix, denied.text)
+            assert "private_address" not in denied.json()
+    assert client.get(location, headers=actor).json()["status"] == "CONFIRMED"
 
     adjacent = client.post(
         endpoint,

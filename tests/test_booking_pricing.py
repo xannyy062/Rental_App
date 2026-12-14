@@ -54,3 +54,19 @@ def test_additional_strategy_works_through_rental_terms(monkeypatch: pytest.Monk
     assert terms.rate == rate
     with pytest.raises(InvalidTariffError):
         pricing.calculate_price(period, tariff, rate)
+
+
+@pytest.mark.parametrize(
+    ("kind", "start", "end", "rate", "total"),
+    [
+        ("daily", date(2032, 4, 10), date(2032, 4, 11), "10", "10.00"),
+        ("daily", date(2032, 4, 30), date(2032, 5, 2), "10.01", "20.02"),
+        ("monthly", date(2032, 4, 30), date(2032, 5, 2), "30", "1.97"),
+        ("monthly", date(2032, 4, 10), date(2032, 4, 11), "30.15", "1.01"),
+    ],
+)
+def test_tariff_calendar_amount_pairwise(
+    kind: RentalType, start: date, end: date, rate: str, total: str
+) -> None:
+    price = pricing.calculate_price(DateRange(start, end), kind, Money(Decimal(rate)))
+    assert price.amount == Decimal(total)
