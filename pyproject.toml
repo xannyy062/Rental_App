@@ -30,6 +30,8 @@ dev = [
     "pytest>=8.3,<10",
     "pytest-asyncio>=1,<2",
     "pytest-cov>=6,<8",
+    "pytest-randomly>=4,<5",
+    "pytest-xdist>=3,<4",
     "pyyaml>=6,<7",
     "ruff>=0.11,<1",
     "schemathesis>=4,<5",
@@ -55,3 +57,9 @@ plugins = ["pydantic.mypy"]
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
 asyncio_default_fixture_loop_scope = "function"
+
+markers = [
+    "fast: pure domain and in-process checks without external services",
+    "integration: PostgreSQL and HTTP boundary checks",
+    "e2e: cross-component journeys or a deployed HTTP smoke check",
+]
