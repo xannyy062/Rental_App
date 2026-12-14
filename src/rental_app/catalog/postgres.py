@@ -111,7 +111,7 @@ QUEUE = """
            EXISTS (
                SELECT FROM rental_units AS other
                WHERE other.landlord_id <> r.landlord_id
-                 AND other.normalized_address = r.normalized_address
+                 AND other.canonical_address = r.canonical_address
            ) AS possible_duplicate
     FROM listing_versions AS v JOIN listings AS l ON l.id = v.listing_id
     JOIN rental_units AS r ON r.id = l.availability_unit_id

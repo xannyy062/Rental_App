@@ -550,7 +550,7 @@ def test_catalog_filters_by_current_amenities_and_public_rating(
                     """
                     WITH unit AS (
                         INSERT INTO rental_units (
-                            id, landlord_id, city, street, building, apartment, normalized_address
+                            id, landlord_id, city, street, building, apartment, canonical_address
                         ) VALUES (gen_random_uuid(), $1::uuid, 'Omsk', 'Fixtures', $2, '1', $2)
                         RETURNING id
                     )
@@ -1061,6 +1061,28 @@ def test_listing_submissions_hide_until_moderated(
         json=payload | {"address": address | {"street": "  тЕСтоВАя  "}},
     )
     assert duplicate.status_code == 409
+
+    queue = "/v1/moderation/listing-versions"
+    queued = client.get(queue, headers=reviewer).json()["items"]
+    assert {item["id"]: item["possible_duplicate"] for item in queued} == {data["id"]: False}
+    neighbor_photo = client.post(
+        "/v1/uploads",
+        headers={"Content-Type": "image/png", **unrelated},
+        content=image.getvalue(),
+    )
+    assert neighbor_photo.status_code == 201
+    neighbor = client.post(
+        "/v1/listings",
+        headers=unrelated,
+        json=payload | {"photo_ids": [neighbor_photo.json()["id"]]},
+    )
+    assert neighbor.status_code == 201
+    queued = client.get(queue, headers=reviewer).json()["items"]
+    assert {item["id"]: item["possible_duplicate"] for item in queued} == {
+        data["id"]: True,
+        neighbor.json()["id"]: True,
+    }
+
     other = client.post("/v1/listings", headers=reviewer, json=payload)
     assert other.status_code == 422
     invalid_period = details | {"availability": [{"start": "2032-01-15", "end": "2032-01-10"}]}

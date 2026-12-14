@@ -9,6 +9,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 
 ROOT = Path(__file__).resolve().parents[1]
 DISABLED_HASH = "$argon2id$v=19$m=32768,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$" + "A" * 43
@@ -131,12 +132,15 @@ async def insert_account(connection: asyncpg.Connection) -> UUID:
     return account_id
 
 
-async def insert_listing(connection: asyncpg.Connection, landlord_id: UUID, apartment: str) -> UUID:
+async def insert_listing(
+    connection: asyncpg.Connection, landlord_id: UUID, apartment: str, *, canonical: bool = False
+) -> UUID:
+    address_column = "canonical_address" if canonical else "normalized_address"
     unit_id, listing_id = uuid4(), uuid4()
     await connection.execute(
-        """
+        f"""
         INSERT INTO rental_units
-            (id, landlord_id, city, street, building, apartment, normalized_address)
+            (id, landlord_id, city, street, building, apartment, {address_column})
         VALUES ($1, $2, 'Omsk', 'Demo', '1', $3, $4)
         """,
         unit_id,
@@ -235,8 +239,8 @@ async def check_blocked_periods(dsn: str) -> None:
         async with pool.acquire() as connection:
             landlord_id = await insert_account(connection)
             tenant_id = await insert_account(connection)
-            first_listing = await insert_listing(connection, landlord_id, "1")
-            second_listing = await insert_listing(connection, landlord_id, "2")
+            first_listing = await insert_listing(connection, landlord_id, "1", canonical=True)
+            second_listing = await insert_listing(connection, landlord_id, "2", canonical=True)
             daily = await insert_tariff(connection, first_listing, 1, "daily")
             monthly = await insert_tariff(connection, first_listing, 2, "monthly")
             other_unit = await insert_tariff(connection, second_listing, 1, "daily")
@@ -403,5 +407,338 @@ def test_status_history_expansion_backfills_only_verified_pending_facts(
         asyncio.run(verify(pending, confirmed, expanded=False))
         command.upgrade(config, "0006")
         asyncio.run(verify(pending, confirmed, expanded=True))
+    finally:
+        command.downgrade(config, "base")
+
+
+def test_canonical_address_expand_and_backfill(migration_database: tuple[str, Config]) -> None:
+    dsn, config = migration_database
+
+    async def seed_before_expand() -> UUID:
+        conn = await asyncpg.connect(dsn)
+        try:
+            landlord = await insert_account(conn)
+            await conn.execute(
+                """
+                INSERT INTO rental_units
+                    (id,landlord_id,city,street,building,apartment,normalized_address)
+                SELECT gen_random_uuid(),$1,'Омск','Учебная','17',n::text,
+                    'omsk|учебная|17|' || n::text
+                FROM generate_series(1, 12000) n
+                """,
+                landlord,
+            )
+            return landlord
+        finally:
+            await conn.close()
+
+    async def verify_after_expand(landlord: UUID) -> UUID:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM rental_units WHERE canonical_address IS NULL"
+                )
+                == 12000
+            )
+            old_id = uuid4()
+            await conn.execute(
+                """
+                INSERT INTO rental_units
+                    (id,landlord_id,city,street,building,apartment,normalized_address)
+                VALUES ($1,$2,'Омск','Учебная','17','12001','omsk|учебная|17|12001')
+                """,
+                old_id,
+                landlord,
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT canonical_address FROM rental_units WHERE id=$1", old_id
+                )
+                == "omsk|учебная|17|12001"
+            )
+            await conn.execute(
+                "UPDATE rental_units SET normalized_address='omsk|учебная|17|12002' WHERE id=$1",
+                old_id,
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT canonical_address FROM rental_units WHERE id=$1", old_id
+                )
+                == "omsk|учебная|17|12002"
+            )
+            return old_id
+        finally:
+            await conn.close()
+
+    async def verify_after_backfill(landlord: UUID, old_id: UUID) -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM rental_units WHERE canonical_address = normalized_address"
+                )
+                == 12001
+            )
+            assert await conn.fetchval(
+                "SELECT to_regclass('public.rental_units_canonical_address_unique') IS NOT NULL"
+            )
+            # A still-deployed old writer works after validation, when it omits the v2 key.
+            now_id = uuid4()
+            await conn.execute(
+                """
+                INSERT INTO rental_units
+                    (id,landlord_id,city,street,building,apartment,normalized_address)
+                VALUES ($1,$2,'Омск','Учебная','17','12003','omsk|учебная|17|12003')
+                """,
+                now_id,
+                landlord,
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT canonical_address FROM rental_units WHERE id=$1", now_id
+                )
+                == "omsk|учебная|17|12003"
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT normalized_address FROM rental_units WHERE id=$1", old_id
+                )
+                == "omsk|учебная|17|12002"
+            )
+            await conn.execute("DELETE FROM rental_units WHERE id=$1", now_id)
+        finally:
+            await conn.close()
+
+    async def verify_restored_legacy(landlord: UUID) -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM rental_units WHERE landlord_id=$1", landlord
+                )
+                == 12001
+            )
+            assert (
+                await conn.fetchval(
+                    """
+                SELECT count(*) FROM information_schema.columns
+                WHERE table_name='rental_units' AND column_name='canonical_address'
+                """
+                )
+                == 0
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM rental_units "
+                    "WHERE normalized_address='omsk|учебная|17|12002'"
+                )
+                == 1
+            )
+        finally:
+            await conn.close()
+
+    command.upgrade(config, "0016")
+    try:
+        landlord = asyncio.run(seed_before_expand())
+        command.upgrade(config, "0017")
+        old_id = asyncio.run(verify_after_expand(landlord))
+        command.upgrade(config, "0018")
+        asyncio.run(verify_after_backfill(landlord, old_id))
+        command.downgrade(config, "0017")
+        command.upgrade(config, "0018")
+        asyncio.run(verify_after_backfill(landlord, old_id))
+        command.downgrade(config, "0016")
+        asyncio.run(verify_restored_legacy(landlord))
+    finally:
+        command.downgrade(config, "base")
+
+
+def test_canonical_address_cutover_contract_and_rollback(
+    migration_database: tuple[str, Config],
+) -> None:
+    dsn, config = migration_database
+    start, end = date(2030, 1, 10), date(2030, 1, 12)
+
+    async def cutover() -> tuple[UUID, UUID, UUID]:
+        conn = await asyncpg.connect(dsn)
+        try:
+            landlord, tenant = await insert_account(conn), await insert_account(conn)
+            legacy = await insert_listing(conn, landlord, "1")
+            listing = await insert_listing(conn, landlord, "2", canonical=True)
+            tariff = await insert_tariff(conn, listing, 1, "daily")
+            booking = await insert_booking(conn, tariff, tenant, start, end)
+            await insert_block(conn, booking)
+            unit = await conn.fetchval(
+                "SELECT availability_unit_id FROM listings WHERE id = $1", listing
+            )
+            assert unit is not None
+            assert await conn.fetchval(
+                "SELECT bool_and(normalized_address = canonical_address) FROM rental_units"
+            )
+            await conn.execute(
+                "UPDATE rental_units SET canonical_address = 'omsk|demo|1|02' WHERE id = $1", unit
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT normalized_address FROM rental_units WHERE id = $1", unit
+                )
+                == "omsk|demo|1|02"
+            )
+            with pytest.raises(asyncpg.CheckViolationError, match="Conflicting"):
+                await conn.execute(
+                    "UPDATE rental_units SET normalized_address = 'old', canonical_address = 'new' "
+                    "WHERE id = $1",
+                    unit,
+                )
+            with pytest.raises(asyncpg.UniqueViolationError):
+                await insert_listing(conn, landlord, "1", canonical=True)
+
+            # Simulate an interrupted/manual cutover, never on a shared DB.
+            await conn.execute(
+                "ALTER TABLE rental_units DISABLE TRIGGER rental_unit_address_bridge"
+            )
+            await conn.execute(
+                "UPDATE rental_units SET canonical_address = 'mismatched' "
+                "WHERE id = (SELECT availability_unit_id FROM listings WHERE id = $1)",
+                legacy,
+            )
+            await conn.execute("ALTER TABLE rental_units ENABLE TRIGGER rental_unit_address_bridge")
+            return landlord, unit, booking
+        finally:
+            await conn.close()
+
+    async def repair_after_rejected_contract() -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0018"
+            assert (
+                await conn.execute(
+                    "UPDATE rental_units SET canonical_address = normalized_address "
+                    "WHERE canonical_address = 'mismatched'"
+                )
+                == "UPDATE 1"
+            )
+        finally:
+            await conn.close()
+
+    async def verify_contract(
+        landlord: UUID, unit: UUID, booking: UUID, *, create_new: bool
+    ) -> UUID | None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert (
+                await conn.fetchval(
+                    """
+                SELECT b.availability_unit_id
+                FROM bookings b JOIN blocked_periods p ON p.booking_id = b.id
+                JOIN rental_units u ON u.id = b.availability_unit_id
+                WHERE b.id = $1 AND p.availability_unit_id = u.id AND p.active
+                  AND u.canonical_address = 'omsk|demo|1|02' AND u.building_part IS NULL
+                """,
+                    booking,
+                )
+                == unit
+            )
+            assert not await conn.fetchval("SELECT to_regprocedure('mirror_rental_unit_address()')")
+            with pytest.raises(asyncpg.UndefinedColumnError):
+                await conn.execute("SELECT normalized_address FROM rental_units")
+            with pytest.raises(asyncpg.UniqueViolationError) as duplicate:
+                await insert_listing(conn, landlord, "02", canonical=True)
+            assert duplicate.value.constraint_name == "rental_units_canonical_address_unique"
+            if create_new:
+                new_listing = await insert_listing(conn, landlord, "3", canonical=True)
+                return await conn.fetchval(
+                    "SELECT availability_unit_id FROM listings WHERE id = $1", new_listing
+                )
+            return None
+        finally:
+            await conn.close()
+
+    async def verify_rollback(landlord: UUID, new_unit: UUID) -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            assert await conn.fetchval(
+                """
+                SELECT normalized_address = canonical_address
+                    AND canonical_address = 'omsk|demo|1|3'
+                FROM rental_units WHERE id = $1
+                """,
+                new_unit,
+            )
+            await insert_listing(conn, landlord, "4")
+            assert (
+                await conn.fetchval(
+                    "SELECT canonical_address FROM rental_units "
+                    "WHERE normalized_address = 'omsk|demo|1|4'"
+                )
+                == "omsk|demo|1|4"
+            )
+        finally:
+            await conn.close()
+
+    command.upgrade(config, "0018")
+    try:
+        landlord, unit, booking = asyncio.run(cutover())
+        with pytest.raises(DBAPIError, match="not ready for contract"):
+            command.upgrade(config, "0019")
+        asyncio.run(repair_after_rejected_contract())
+        command.upgrade(config, "0019")
+        new_unit = asyncio.run(verify_contract(landlord, unit, booking, create_new=True))
+        assert new_unit is not None
+        command.downgrade(config, "0018")
+        asyncio.run(verify_rollback(landlord, new_unit))
+        command.upgrade(config, "0019")
+        asyncio.run(verify_contract(landlord, unit, booking, create_new=False))
+    finally:
+        command.downgrade(config, "base")
+
+
+def test_address_expand_preserves_legacy_writes(migration_database: tuple[str, Config]) -> None:
+    dsn, config = migration_database
+
+    async def write(*, expanded: bool) -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            if expanded:
+                assert (
+                    await conn.fetchval(
+                        "SELECT count(*) FROM rental_units WHERE canonical_address IS NULL"
+                    )
+                    == 1
+                )
+            owner = await insert_account(conn)
+            await insert_listing(conn, owner, "1")
+            if expanded:
+                await conn.execute(
+                    "UPDATE rental_units SET normalized_address = 'omsk|demo|1|01' "
+                    "WHERE landlord_id = $1",
+                    owner,
+                )
+                assert (
+                    await conn.fetchval(
+                        "SELECT canonical_address FROM rental_units WHERE landlord_id = $1", owner
+                    )
+                    == "omsk|demo|1|01"
+                )
+            else:
+                assert not await conn.fetchval(
+                    """
+                    SELECT EXISTS (
+                        SELECT FROM information_schema.columns WHERE table_name = 'rental_units'
+                            AND column_name = 'canonical_address'
+                    )
+                    """
+                )
+        finally:
+            await conn.close()
+
+    command.upgrade(config, "0016")
+    try:
+        asyncio.run(write(expanded=False))
+        command.upgrade(config, "0017")
+        asyncio.run(write(expanded=True))
+        command.downgrade(config, "0016")
+        asyncio.run(write(expanded=False))
     finally:
         command.downgrade(config, "base")

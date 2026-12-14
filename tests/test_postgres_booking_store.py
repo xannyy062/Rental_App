@@ -97,7 +97,7 @@ async def insert_listing(connection: asyncpg.Connection) -> ListingSeed:
         await connection.execute(
             """
             INSERT INTO rental_units
-                (id, landlord_id, city, street, building, apartment, normalized_address)
+                (id, landlord_id, city, street, building, apartment, canonical_address)
             VALUES ($1, $2, 'Omsk', 'Demo', '1', '1', $3)
             """,
             unit,

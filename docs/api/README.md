@@ -80,9 +80,9 @@ Argon2id-хешами, на заглушку без известного пар�
 
 ## Локальная проверка бронирования
 
-После `alembic upgrade head` и загрузки
-[синтетического каталога](../../scripts/seed-lr04-demo.sql) авторизуйтесь новым
-учебным аккаунтом. Отправьте `POST /v1/bookings` с access-токеном и заголовком
+Подготовьте схему по [инструкции для локального стенда](#подтверждение-и-локальный-стенд-docker).
+На новом одноразовом стенде загрузите [синтетический каталог](../../scripts/seed-lr04-demo.sql)
+и авторизуйтесь новым учебным аккаунтом. Отправьте `POST /v1/bookings` с access-токеном и заголовком
 `Idempotency-Key`; тело и ответы есть в OpenAPI. Бронь, блокировка и безопасная
 проекция ответа сохраняются одной транзакцией. Повтор с исходным телом
 возвращает ту же заявку, не создавая новую. Истёкший ключ удаляется при
@@ -146,11 +146,17 @@ Argon2id-хешами, на заглушку без известного пар�
 Задание `GENERATING` с нулём попыток означает «сохранено для обработки»,
 а не созданный PDF. Настроенный локальный воркер создаёт файл отдельной транзакцией.
 
-Для локальной демонстрации в Windows при запущенном Docker Desktop:
+### Windows: новый одноразовый стенд
+
+При запущенном Docker Desktop выполните из корня репозитория. Блок
+использует **новое имя проекта и новый том**. Если порт `8080` уже занят,
+сначала остановите старый API, сохранив том. Для существующей базы
+используйте отдельный путь ниже.
 
 ```powershell
 $env:JWT_SIGNING_SECRET = uv run --locked python -c "import secrets; print(secrets.token_urlsafe(48))"
-$stack = @('compose', '-f', 'compose.v1.yaml')
+$project = "rental-lr04-v1-demo-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+$stack = @('compose', '-f', 'compose.v1.yaml', '-p', $project)
 docker @stack up -d --wait db
 docker @stack build api
 docker @stack run -T --rm --no-deps api alembic upgrade head
@@ -176,6 +182,71 @@ INITIAL PDF, затем выполните виртуальную оплату �
 после двух подписей станут доступны состояние SIGNED и итоговый PDF.
 `docker @stack down` остановит сервисы и сохранит том; не добавляйте `--volumes`,
 если хотите сохранить синтетические данные.
+
+### Windows: обновление сохранённого тома
+
+Этот путь предназначен для учебной базы на ревизии `0016`, `0017` или
+`0018`. Используйте прежний `JWT_SIGNING_SECRET` и имя **существующего**
+Compose-проекта (проверьте через `docker compose ls -a`; ниже имя по
+умолчанию). Демо-seed не запускайте, существующий том не удаляйте.
+
+Сначала проверьте ревизию и сделайте резервную копию. При ошибке
+остановитесь. Если ревизия уже `0019`, повторять A–C не нужно;
+для ревизии раньше `0016` этот сценарий не предназначен.
+
+```powershell
+$stack = @('compose', '-f', 'compose.v1.yaml', '-p', 'rental-lr04-v1')
+docker @stack up -d --wait db
+if ($LASTEXITCODE -ne 0) { throw 'Database is not ready' }
+docker @stack build api
+if ($LASTEXITCODE -ne 0) { throw 'API build failed' }
+docker @stack run -T --rm --no-deps api alembic current
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the migration revision' }
+$backup = ".\rental-lr04-v1-before-m09-$(Get-Date -Format yyyyMMdd-HHmmss).dump"
+docker @stack exec -T db pg_dump -U rental -d rental_lr04_v1 -Fc -f /tmp/rental-m09.dump
+if ($LASTEXITCODE -ne 0) { throw 'pg_dump failed' }
+docker @stack cp db:/tmp/rental-m09.dump $backup
+if ($LASTEXITCODE -ne 0) { throw 'Backup copy failed' }
+```
+
+**A, расширение.** Только с `0016` выполните
+`docker @stack run -T --rm --no-deps api alembic upgrade 0017`.
+Старый API может остаться запущенным. Проверьте, что через него
+по-прежнему читается каталог и создаётся объявление.
+
+**B, перенос и переключение.** С `0017` выполните
+`docker @stack run -T --rm --no-deps api alembic upgrade 0018`.
+Если база уже на `0018`, эту команду пропустите. После успешной
+миграции замените старый контейнер API образом, собранным выше:
+
+```powershell
+docker @stack up -d --wait --force-recreate --no-deps api
+```
+
+Проверьте, что новый API читает каталог, создаёт объявление, возвращает
+`409` за дубль у того же владельца и показывает модератору совпадение
+между владельцами. Убедитесь, что актуальная ревизия `0018`.
+
+**C, сжатие.** Сначала проверьте восстановление копии в отдельной
+учебной базе и отключите все старые экземпляры API, воркеры и SQL-скрипты,
+которые используют `normalized_address`. Остановите API этого стенда
+на время миграции. Сверка ключей должна вернуть `0`; если это не так или
+остался старый потребитель, не запускайте `0019`.
+
+```powershell
+docker @stack stop api
+if ($LASTEXITCODE -ne 0) { throw 'API did not stop' }
+$sql = 'SELECT count(*) FROM rental_units WHERE canonical_address IS NULL OR canonical_address IS DISTINCT FROM normalized_address'
+$invalid = docker @stack exec -T db psql -X -U rental -d rental_lr04_v1 -v ON_ERROR_STOP=1 -Atc $sql
+if ($LASTEXITCODE -ne 0 -or "$invalid".Trim() -ne '0') { throw 'Address keys differ' }
+docker @stack run -T --rm --no-deps api alembic upgrade 0019
+if ($LASTEXITCODE -ne 0) { throw 'Contract migration failed' }
+docker @stack up -d --wait api
+```
+
+Повторите проверки B. Чтобы вернуться к старому приложению, остановите
+запись и сначала откатите схему на `0018`. Подробнее:
+[ADR 0007](../adr/0007-canonical-address-rollout.md).
 
 ## Кабинет рентье и справочник
 
@@ -233,10 +304,11 @@ INITIAL PDF, затем выполните виртуальную оплату �
 только для демонстрационных адресов `@example.net`, `@example.org` или
 `@example.com` в закрытый временный каталог контейнера
 `/run/rental-demo-mails`. Это имитатор почтового ящика, не SMTP.
-Например, в закрытом демо можно прочитать локальные синтетические письма:
+На закрытом демо можно прочитать локальные синтетические письма.
+Используйте тот же `$stack`, с которым запущен стенд:
 
 ```powershell
-docker compose -f compose.v1.yaml exec api sh -c 'cat /run/rental-demo-mails/*.eml'
+docker @stack exec api sh -c 'cat /run/rental-demo-mails/*.eml'
 ```
 
 Новый код инвалидирует предыдущий код той же стороны. Срок кода 10 минут,

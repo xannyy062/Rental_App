@@ -8,6 +8,10 @@ from rental_app.bookings.domain.errors import DatesUnavailable
 from rental_app.bookings.domain.models import Booking
 from rental_app.bookings.ports import BookingStore, BookingStoreError
 
+# Serialize reservations for one calendar before concurrent GiST inserts can deadlock.
+# NO KEY UPDATE does not conflict with the foreign keys' KEY SHARE locks.
+LOCK_UNIT = "SELECT id FROM rental_units WHERE id = $1 FOR NO KEY UPDATE"
+
 INSERT_BOOKING = """
 INSERT INTO bookings (
     id, listing_id, listing_version_id, availability_unit_id, tenant_id, landlord_id,
@@ -52,6 +56,7 @@ class PostgresBookingStore(BookingStore):
             # asyncpg uses a savepoint here when the caller already owns a transaction.
             async with self._connection.transaction():
                 booking = build_booking()
+                await self._connection.fetchval(LOCK_UNIT, booking.availability_unit_id)
                 terms = booking.rental_terms
                 snapshot = json.dumps(
                     {
