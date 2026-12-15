@@ -6,6 +6,6 @@ export default [
     js.configs.recommended,
     ...vue.configs['flat/essential'],
     { languageOptions: { globals: {
-        ...globals.browser, __CATALOG__: 'readonly', __DETAILS__: 'readonly', __AMENITIES__: 'readonly',
+        ...globals.browser, __CONTRACT__: 'readonly',
     } } },
 ]

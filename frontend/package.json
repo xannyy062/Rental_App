@@ -17,7 +17,8 @@
     "leaflet": "1.9.4",
     "pinia": "3.0.4",
     "primevue": "4.5.5",
-    "vue": "3.5.47"
+    "vue": "3.5.47",
+    "vue-router": "4.6.5"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
