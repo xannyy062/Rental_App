@@ -8,6 +8,7 @@ version = "0.0.0.dev0"
 description = "Backend API for Rental App"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "aio-pika>=9.5,<10",
     "alembic>=1.14,<2",
     "argon2-cffi>=25,<26",
     "asyncpg>=0.30,<1",

@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from asyncpg import Connection, Record
 
+from rental_app.booking_events import enqueue_booking_event
 from rental_app.bookings.ports import BookingStoreError
 
 FIND_PARTICIPANT = """
@@ -142,4 +143,8 @@ class BookingHistory:
             )
             if row is None:
                 raise BookingStoreError("Booking history was not returned")
+            if outcome == "CONFIRMED":
+                await enqueue_booking_event(
+                    self.connection, row["id"], booking_id, "BookingConfirmed", instant
+                )
         return Transition(row, expired)

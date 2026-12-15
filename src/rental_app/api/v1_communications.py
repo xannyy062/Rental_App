@@ -8,7 +8,7 @@ from uuid import UUID
 
 from asyncpg import InterfaceError, PostgresError, Record
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, StringConstraints, TypeAdapter, field_validator
 
 from rental_app.accounts.api import read_account
 from rental_app.accounts.service import AccountService
@@ -61,12 +61,23 @@ class Message(BaseModel):
     created_at: datetime
 
 
-class Notification(BaseModel):
+class ChatNotification(BaseModel):
     id: UUID
     kind: Literal["CHAT_MESSAGE"] = "CHAT_MESSAGE"
     conversation_id: UUID
     message_id: UUID
     created_at: datetime
+
+
+class BookingNotification(BaseModel):
+    id: UUID
+    kind: Literal["BOOKING_CONFIRMED", "BOOKING_WITHDRAWN"]
+    booking_id: UUID
+    created_at: datetime
+
+
+Notification = ChatNotification | BookingNotification
+notification_schema: TypeAdapter[Notification] = TypeAdapter(Notification)
 
 
 class Page[T](BaseModel):
@@ -179,7 +190,7 @@ def create_communications_router(
         async with adapter() as store:
             rows = await store.notifications(actor, stamp, key, limit + 1)
         return Page(
-            items=[Notification.model_validate(dict(row)) for row in rows[:limit]],
+            items=[notification_schema.validate_python(dict(row)) for row in rows[:limit]],
             next_cursor=page_next(rows, scope, limit),
         )
 
@@ -188,6 +199,6 @@ def create_communications_router(
         actor = await identify(request)
         async with adapter() as store:
             row = await store.notification(actor, id)
-        return Notification.model_validate(dict(row))
+        return notification_schema.validate_python(dict(row))
 
     return router

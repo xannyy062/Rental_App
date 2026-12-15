@@ -818,18 +818,60 @@ def test_rejection_commits_expiration_or_releases_dates_with_known_history(
             assert saved is not None
             assert saved["status"] == "GENERATING" and saved["attempt_count"] == 0
             assert saved["private_address"].endswith("apt 1") and len(saved["content_digest"]) == 64
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM outbox_events WHERE aggregate_id=$1::uuid "
+                    "AND event_type='BookingConfirmed' AND published_at IS NULL",
+                    identifier,
+                )
+                == 1
+            )
         finally:
             await connection.close()
 
     asyncio.run(verify_job(third.rsplit("/", 1)[1]))
     fourth = book("with-failed-job", "2032-01-13", "2032-01-15")
     # Inject a disposable test-only write failure and check the whole transition rolls back.
-    asyncio.run(execute("ALTER TABLE pdf_generations ADD CHECK (false) NOT VALID"))
+    asyncio.run(
+        execute(
+            "ALTER TABLE pdf_generations ADD CONSTRAINT injected_pdf_failure "
+            "CHECK (false) NOT VALID"
+        )
+    )
     assert client.post(fourth + "/confirmation", headers=owner).status_code == 503
     assert client.get(fourth, headers=tenant).json()["status"] == "PENDING"
     assert client.get(fourth + "/contract", headers=tenant).status_code == 404
     events = client.get(fourth + "/status-changes", headers=tenant).json()["items"]
     assert [entry["new_status"] for entry in events] == ["PENDING"]
+
+    # Failure precisely at the outbox insert must roll back the already prepared PDF job.
+    asyncio.run(execute("ALTER TABLE pdf_generations DROP CONSTRAINT injected_pdf_failure"))
+    asyncio.run(
+        execute(
+            "ALTER TABLE outbox_events ADD CONSTRAINT injected_outbox_failure "
+            "CHECK (false) NOT VALID"
+        )
+    )
+    assert client.post(fourth + "/confirmation", headers=owner).status_code == 503
+    assert client.get(fourth, headers=tenant).json()["status"] == "PENDING"
+    assert client.get(fourth + "/contract", headers=tenant).status_code == 404
+    events = client.get(fourth + "/status-changes", headers=tenant).json()["items"]
+    assert [entry["new_status"] for entry in events] == ["PENDING"]
+
+    async def verify_no_event() -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM outbox_events WHERE aggregate_id=$1::uuid",
+                    fourth.rsplit("/", 1)[1],
+                )
+                == 0
+            )
+        finally:
+            await connection.close()
+
+    asyncio.run(verify_no_event())
 
 
 def test_owner_inventory_visibility_and_amenities(

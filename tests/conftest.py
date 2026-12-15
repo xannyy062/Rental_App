@@ -60,7 +60,7 @@ def logging_settings(isolated_logging: None) -> Settings:
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         name = item.path.stem
-        if name in {"test_postgres_booking_app", "test_v1_signatures"}:
+        if name in {"test_postgres_booking_app", "test_v1_signatures", "test_m12_compose"}:
             item.add_marker(pytest.mark.e2e)
         elif name.startswith(("test_v1_", "test_postgres_")) or name == "test_migrations":
             item.add_marker(pytest.mark.integration)
