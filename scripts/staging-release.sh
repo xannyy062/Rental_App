@@ -37,7 +37,7 @@ esac
 valid_ref "$ref" || { echo 'Image has no verified registry digest' >&2; exit 1; }
 export RENTAL_IMAGE="$ref"
 
-expected="${tag#sha-}"
+expected="$tag"
 docker run --rm "$ref" python -c \
   'import os, sys; sys.exit(os.environ.get("APP_VERSION") != sys.argv[1])' "$expected"
 "${compose[@]}" config --quiet
