@@ -1278,6 +1278,11 @@ def test_catalog_cache_does_not_decide_public_visibility_or_dates(
 
     from redis import Redis
 
+    from rental_app.catalog.event_delivery import (
+        CacheDelivery,
+        ListingEventV1,
+        handle_cache_delivery,
+    )
     from rental_app.catalog.valkey import ValkeyTariffCache
 
     dsn, _ = accounts_client
@@ -1299,11 +1304,21 @@ def test_catalog_cache_does_not_decide_public_visibility_or_dates(
         finally:
             await connection.close()
 
-    async def invalidate() -> bool:
+    async def deliver_invalidation() -> CacheDelivery:
+        event = ListingEventV1(
+            schema_version=1,
+            event_id=uuid4(),
+            event_type="ListingHidden",
+            occurred_at=datetime.now(UTC),
+            listing_id=listing,
+            affected_version_ids=(first,),
+        )
         assert url is not None
         adapter = ValkeyTariffCache(url, 5)
         try:
-            return await adapter.invalidate([(listing, first)])
+            return await handle_cache_delivery(
+                adapter, event.model_dump_json().encode(), str(event.event_id)
+            )
         finally:
             await adapter.close()
 
@@ -1335,7 +1350,7 @@ def test_catalog_cache_does_not_decide_public_visibility_or_dates(
 
         if not configured:
             assert client.get("/v1/listings", params=query).json() == read.json()
-            assert not asyncio.run(invalidate())
+            assert asyncio.run(deliver_invalidation()) is CacheDelivery.RETRY
             return
 
         assert url is not None
@@ -1347,9 +1362,12 @@ def test_catalog_cache_does_not_decide_public_visibility_or_dates(
             assert client.get("/v1/listings", params=query).json() == read.json()
             assert valkey.info("stats")["keyspace_hits"] > before
 
-            valkey.set(key, '{"private_address":"do not serve"}', ex=5)
-            assert client.get("/v1/listings", params=query).json() == read.json()
-            assert valkey.get(key) == payload
+            for corrupt_value in (b'[{"private_address":"not public"}]', b"\xff"):
+                valkey.set(key, corrupt_value, ex=5)
+                recovered = client.get("/v1/listings", params=query)
+                assert recovered.status_code == 200, recovered.text
+                assert recovered.json() == read.json()
+                assert valkey.get(key) == payload
             assert valkey.pexpire(key, 1)
             deadline = monotonic() + 1
             while valkey.exists(key) and monotonic() < deadline:
@@ -1358,7 +1376,7 @@ def test_catalog_cache_does_not_decide_public_visibility_or_dates(
             assert client.get("/v1/listings", params=query).json() == read.json()
             assert valkey.exists(key)
 
-            assert asyncio.run(invalidate())
+            assert asyncio.run(deliver_invalidation()) is CacheDelivery.APPLIED
             assert not valkey.exists(key)
             assert client.get("/v1/listings", params=query).json() == read.json()
             assert valkey.exists(key)
