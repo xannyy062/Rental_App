@@ -4,7 +4,7 @@ import { ImageOff } from '@lucide/vue'
 import { getDetails } from './api'
 import { price } from './catalog'
 
-const props = defineProps({ item: { type: Object, required: true } })
+const props = defineProps({ kind: String, item: { type: Object, required: true } })
 const photo = ref('')
 const missing = ref(false)
 const tile = ref(null)
@@ -39,9 +39,9 @@ const plural = new Intl.PluralRules('ru')
             <template v-if="missing"><ImageOff :size="23" />Нет фото</template>
             <img v-else-if="photo" :src="photo" :alt="'Жильё по адресу ' + item.address" @error="missing = true">
         </div>
-        <h2>{{ item.address }}</h2>
+        <h2><RouterLink :to="{ path: '/housing/' + item.id, query: { tariff: kind } }">{{ item.address }}</RouterLink></h2>
         <div class="meta">{{ item.district }} · {{ item.rooms }} {{ rooms[plural.select(item.rooms)] }}</div>
-        <div v-if="price(item)" class="price"><strong>{{ price(item) }}</strong> за ночь</div>
+        <div v-if="price(item, kind)" class="price"><strong>{{ price(item, kind) }}</strong> за {{ kind === 'monthly' ? 'месяц' : 'ночь' }}</div>
         <div v-else>Цена не указана</div>
     </article>
 </template>

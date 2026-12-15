@@ -4,7 +4,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { price } from './catalog'
 
-const props = defineProps({ points: { type: Array, required: true } })
+const props = defineProps({ kind: String, points: { type: Array, required: true } })
 const emit = defineEmits(['select'])
 const container = ref(null)
 const failed = ref(false)
@@ -26,11 +26,11 @@ onMounted(() => {
         const popup = document.createElement('div')
         for (const item of items) {
             const button = document.createElement('button')
-            button.textContent = item.address + ' · ' + price(item)
+            button.textContent = item.address + ' · ' + price(item, props.kind)
             button.onclick = () => emit('select', item.id)
             popup.append(button)
         }
-        const label = items.length > 1 ? String(items.length) : price(items[0]) || '•'
+        const label = items.length > 1 ? String(items.length) : price(items[0], props.kind) || '•'
         const icon = L.divIcon({ className: 'pin', html: label, iconSize: [88, 44] })
         L.marker(coords, { icon, title: items[0].address }).addTo(map)
             .bindPopup(popup, { maxHeight: 180 })

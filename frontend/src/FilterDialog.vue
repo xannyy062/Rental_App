@@ -13,7 +13,7 @@ const draft = ref(defaults())
 const error = ref('')
 const amenities = ref(null)
 const directoryError = ref(false)
-const titles = { search: 'Район и даты', price: 'Цена за ночь', rooms: 'Комнаты',
+const titles = { search: 'Район и даты', price: 'Цена и тариф', rooms: 'Комнаты',
     amenity: 'Удобства', all: 'Все фильтры' }
 const districts = computed(() => new Set(['Кировский', 'Ленинский', 'Октябрьский',
     'Советский', 'Центральный', ...catalog.items.map(item => item.district), catalog.filters.district].filter(Boolean)))
@@ -39,7 +39,7 @@ async function open(key) {
 }
 
 function reset() {
-    const fields = { price: ['min_rate', 'max_rate'], rooms: ['rooms'], amenity: ['amenity'],
+    const fields = { price: ['rental_type', 'min_rate', 'max_rate'], rooms: ['rooms'], amenity: ['amenity'],
         search: ['district', 'start_date', 'end_date'] }
     const empty = defaults()
     for (const key of fields[section.value] ?? Object.keys(empty)) draft.value[key] = empty[key]
@@ -75,9 +75,15 @@ defineExpose({ open })
                     <label>Выезд<input v-model="draft.end_date" type="date"></label>
                 </div>
             </template>
+            <label v-if="show('price')">Тариф
+                <select v-model="draft.rental_type">
+                    <option value="daily">Посуточно</option>
+                    <option value="monthly">За месяц</option>
+                </select>
+            </label>
             <div v-if="show('price')" class="pair">
-                <label>От, ₽ за ночь<InputText v-model="draft.min_rate" inputmode="numeric" pattern="[0-9]{1,12}" placeholder="От" /></label>
-                <label>До, ₽ за ночь<InputText v-model="draft.max_rate" inputmode="numeric" pattern="[0-9]{1,12}" placeholder="До" /></label>
+                <label>От, ₽ за {{ draft.rental_type === 'daily' ? 'ночь' : 'месяц' }}<InputText v-model="draft.min_rate" inputmode="numeric" pattern="[0-9]{1,12}" placeholder="От" /></label>
+                <label>До, ₽ за {{ draft.rental_type === 'daily' ? 'ночь' : 'месяц' }}<InputText v-model="draft.max_rate" inputmode="numeric" pattern="[0-9]{1,12}" placeholder="До" /></label>
             </div>
             <label v-if="show('rooms')">Количество комнат
                 <input v-model="draft.rooms" type="number" min="1" max="100" placeholder="Любое">

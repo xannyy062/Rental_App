@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { findListings } from './api'
 
 export function defaults() {
-    return { district: '', start_date: '', end_date: '', min_rate: '', max_rate: '',
+    return { rental_type: 'daily', district: '', start_date: '', end_date: '', min_rate: '', max_rate: '',
         rooms: '', amenity: [], min_rating: '' }
 }
 
@@ -28,8 +28,8 @@ export function filterError({ start_date: start, end_date: end, min_rate: min = 
 }
 
 const rubles = new Intl.NumberFormat('ru-RU', { useGrouping: 'always' })
-export function price(item) {
-    const rate = item.tariffs.find(t => t.type === 'daily')?.rate
+export function price(item, kind = 'daily') {
+    const rate = item.tariffs.find(t => t.type === kind)?.rate
     return rate ? rubles.format(rate) + ' ₽' : ''
 }
 
@@ -64,7 +64,7 @@ export const useCatalog = defineStore('catalog', () => {
             cursor.value = page.next_cursor
         } catch (reason) {
             if (!signal.aborted) {
-                error.value = reason.message === 'HTTP 422' ? 'Проверьте параметры поиска'
+                error.value = reason.status === 422 ? 'Проверьте параметры поиска'
                     : 'Не удалось загрузить объявления'
             }
         } finally {
