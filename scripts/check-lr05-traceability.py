@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MATRIX = ROOT / "docs" / "traceability.md"
-OPEN = {"NFR-02": "Открыто:", "NFR-06": "Частично:"}
+OPEN = {"NFR-06": "Частично:"}
 
 
 def main() -> int:

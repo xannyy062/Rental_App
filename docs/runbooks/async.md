@@ -1,4 +1,4 @@
-# Runbook М12: RabbitMQ, worker, Mailpit
+# Runbook М12: RabbitMQ, worker, Valkey, Mailpit
 
 ## Старт
 
@@ -7,8 +7,8 @@ PostgreSQL, миграций и demo_seed находится в [описани�
 Сохраните JWT_SIGNING_SECRET на время работы выбранного стенда. В Windows
 проверки бронирования вне контейнера требуют IANA `Asia/Omsk`.
 
-После применения схемы 0021 и загрузки демо-данных общий `compose.v1.yaml`
-поднимает API, PostgreSQL, worker, RabbitMQ и Mailpit. API и интерфейсы
+После применения схемы 0022 и загрузки демо-данных общий `compose.v1.yaml`
+поднимает API, PostgreSQL, worker, RabbitMQ, Valkey и Mailpit. API и интерфейсы
 управления доступны только через loopback, порты управления назначаются Docker.
 
 ```powershell
@@ -60,7 +60,9 @@ relay после возвращения брокера, SMTP-отказ и во�
 docker @stack logs --tail 50 worker
 docker @stack exec -T db psql -X -U rental -d rental_lr04_v1 -c "SELECT event_type,count(*) FROM outbox_events WHERE published_at IS NULL GROUP BY event_type"
 docker @stack exec -T db psql -X -U rental -d rental_lr04_v1 -c "SELECT status,attempts,count(*) FROM booking_mail_deliveries GROUP BY status,attempts"
+docker @stack exec -T db psql -X -U rental -d rental_lr04_v1 -c "SELECT event_type,count(*) FROM catalog_cache_outbox WHERE published_at IS NULL GROUP BY event_type"
 docker @stack exec -T rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged durable
+docker @stack exec -T valkey valkey-cli ping
 ```
 
 | Признак | Действие |
@@ -112,6 +114,6 @@ try {
 Полный регрессионный прогон с PostgreSQL и коротким Compose-сценарием:
 покрытие ветвей 489/666 (73,42%) при пороге 70%.
 
-Valkey и инфраструктура вне М12 не изменялись.
+Эти замеры относятся к почтовому срезу. Проверка связки Valkey описана в [runbook каталога](catalog-cache.md#сквозная-проверка).
 
 Модель и ограничения описаны в [async-decisions.md](../architecture/async-decisions.md).

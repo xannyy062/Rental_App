@@ -180,6 +180,16 @@ jobs:
         run: |
           JWT_SIGNING_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
             docker compose -f compose.v1.yaml config --quiet
+      - name: Install uv for the Compose scenario
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Catalog invalidation through the M12 stack
+        env:
+          RUN_M12_COMPOSE: "1"
+        run: uv run --locked pytest -q tests/test_m12_compose.py -k catalog
       - name: Build Docker image
         run: docker build --tag rental-app:ci --build-arg "APP_VERSION=$APP_VERSION" .
       - name: Start smoke test container
