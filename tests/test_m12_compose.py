@@ -1,4 +1,4 @@
-"""Opt-in M12 journey using real PostgreSQL, RabbitMQ and Mailpit."""
+"""M12 journeys using real PostgreSQL, RabbitMQ, Valkey and Mailpit."""
 
 import json
 import os
@@ -31,8 +31,9 @@ def eventually[T](read: Callable[[], T], ready: Callable[[T], bool], seconds: in
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("long_outage", [False, True], ids=["smoke", "nfr02"])
-def test_m12_durable_notifications(tmp_path: Path, long_outage: bool) -> None:
+@pytest.mark.parametrize("profile", ["smoke", "nfr02", "catalog"])
+def test_m12_durable_notifications(tmp_path: Path, profile: str) -> None:
+    long_outage = profile == "nfr02"
     if os.getenv("RUN_M12_COMPOSE") != "1":
         pytest.skip("Set RUN_M12_COMPOSE=1 for an isolated real Compose project")
     project = f"rental-m12-test-{uuid4().hex[:8]}"
@@ -98,7 +99,7 @@ def test_m12_durable_notifications(tmp_path: Path, long_outage: bool) -> None:
         compose("up", "-d", "--wait", "db")
         compose("build", "api", "worker")
         compose("run", "-T", "--rm", "--no-deps", "api", "alembic", "upgrade", "head")
-        assert sql("SELECT version_num FROM alembic_version") == "0021"
+        assert sql("SELECT version_num FROM alembic_version") == "0022"
         for seed in ("seed-lr04-demo.sql", "seed-lr04-v1-catalog.sql"):
             compose(
                 "exec",
@@ -149,6 +150,35 @@ def test_m12_durable_notifications(tmp_path: Path, long_outage: bool) -> None:
                 return response.headers["Location"]
 
             assert api.get("/health").status_code == 200
+            if profile == "catalog":
+                compose("up", "-d", "--wait", "rabbitmq", "valkey")
+                version = "00000000-0000-4000-8000-000000000301"
+                key = f"rental:public-tariffs:v1:{LISTING}:{version}"
+
+                def redis(*args: str) -> str:
+                    return compose("exec", "-T", "valkey", "valkey-cli", *args)
+
+                page = api.get("/v1/listings")
+                assert page.status_code == 200
+                assert any(item["id"] == LISTING for item in page.json()["items"])
+                # Keep the real key alive long enough to distinguish deletion from TTL.
+                assert redis("EXPIRE", key, "120") == "1"
+                response = api.post(
+                    f"/v1/listings/{LISTING}/visibility",
+                    headers=owner,
+                    json={"action": "hide", "reason": "Synthetic catalog test"},
+                )
+                assert response.status_code == 200 and response.json()["visibility"] == "HIDDEN"
+                eventually(
+                    lambda: sql(
+                        "SELECT count(*) FROM catalog_cache_outbox WHERE published_at IS NOT NULL"
+                    ),
+                    lambda value: value == "1",
+                    seconds=20,
+                )
+                eventually(lambda: redis("EXISTS", key), lambda value: value == "0", seconds=20)
+                assert api.get(f"/v1/listings/{LISTING}").status_code == 404
+                return
             if long_outage:
                 compose("up", "-d", "--wait", "rabbitmq", "mailpit")
                 compose("stop", "mailpit")

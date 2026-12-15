@@ -46,6 +46,7 @@ TABLES = {
     "in_app_notifications",
     "outbox_events",
     "booking_mail_deliveries",
+    "catalog_cache_outbox",
 }
 
 
@@ -744,3 +745,72 @@ def test_address_expand_preserves_legacy_writes(migration_database: tuple[str, C
         asyncio.run(write(expanded=False))
     finally:
         command.downgrade(config, "base")
+
+
+def test_catalog_outbox_is_transactional(migration_database: tuple[str, Config]) -> None:
+    dsn, config = migration_database
+    command.upgrade(config, "head")
+    try:
+        asyncio.run(check_catalog_outbox(dsn))
+    finally:
+        command.downgrade(config, "base")
+
+
+async def check_catalog_outbox(dsn: str) -> None:
+    async with (
+        asyncpg.create_pool(dsn, min_size=2, max_size=2) as pool,
+        pool.acquire() as writer,
+        pool.acquire() as reader,
+    ):
+        owner = await insert_account(writer)
+        listing = await insert_listing(writer, owner, "99", canonical=True)
+        initial, revised = uuid4(), uuid4()
+        insert = """
+            INSERT INTO listing_versions (
+                id, listing_id, version_number, moderation_status, public_address,
+                private_address, district, rooms, description, rules
+            ) VALUES ($1, $2, $3, $4, 'Demo', 'Demo 1', 'Demo', 1, 'Demo', '')
+        """
+        query = """
+            SELECT event_type, affected_version_ids FROM catalog_cache_outbox
+            WHERE listing_id=$1
+        """
+        await writer.execute(insert, initial, listing, 1, "APPROVED")
+        assert not await reader.fetch(query, listing)
+        transaction = writer.transaction()
+        await transaction.start()
+        await writer.execute(insert, revised, listing, 2, "PENDING_REVIEW")
+        assert len(await writer.fetch(query, listing)) == 1
+        assert not await reader.fetch(query, listing)
+        await transaction.rollback()
+        assert not await reader.fetch(query, listing)
+        async with writer.transaction():
+            await writer.execute(insert, revised, listing, 2, "PENDING_REVIEW")
+            assert not await reader.fetch(query, listing)
+        assert len(await reader.fetch(query, listing)) == 1
+        await writer.execute(
+            "UPDATE listing_versions SET moderation_status='APPROVED' WHERE id=$1", revised
+        )
+        visibility = """
+            INSERT INTO listing_visibility_decisions (id, listing_id, actor_id, outcome, reason)
+            VALUES (gen_random_uuid(), $1, $2, $3, 'Catalog test')
+        """
+        for outcome in ("HIDE", "ALLOW_RESTORE", "RESTORE"):
+            await writer.execute(visibility, listing, owner, outcome)
+        await writer.execute(
+            "UPDATE listings SET account_hidden=true, visibility='HIDDEN' WHERE id=$1",
+            listing,
+        )
+        rows = [
+            (row["event_type"], row["affected_version_ids"])
+            for row in await reader.fetch(query, listing)
+        ]
+        assert sorted(rows) == sorted(
+            [
+                ("ListingRevised", [initial, revised]),
+                ("ListingApproved", [initial, revised]),
+                ("ListingHidden", [revised]),
+                ("ListingRestored", [revised]),
+                ("ListingHidden", [revised]),
+            ]
+        )

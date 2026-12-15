@@ -1474,3 +1474,134 @@ def test_catalog_cache_does_not_decide_public_visibility_or_dates(
                 {"type": "daily", "rate": "3333.00", "currency": "RUB"}
             ]
             assert valkey.exists(f"rental:public-tariffs:v1:{listing}:{next_version}")
+
+
+@pytest.mark.e2e
+def test_catalog_hide_retries_through_real_rabbit_and_valkey(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager, suppress
+    from urllib.parse import urlsplit
+    from uuid import UUID
+
+    import aio_pika
+    from redis.asyncio import Redis
+
+    from rental_app.catalog.broker import consume_one, declare, relay_one, retry_queue, run_catalog
+    from rental_app.catalog.valkey import ValkeyTariffCache
+
+    rabbit, valkey = os.getenv("CATALOG_RABBIT_TEST_URL"), os.getenv("VALKEY_TEST_URL")
+    if not rabbit or not valkey:
+        pytest.skip("Set isolated CATALOG_RABBIT_TEST_URL and VALKEY_TEST_URL")
+    for address, target in ((rabbit, "/catalog-test"), (valkey, "/15")):
+        parsed = urlsplit(address)
+        assert parsed.hostname in {"127.0.0.1", "localhost"} and parsed.path == target
+    dsn, _ = accounts_client
+    listing = UUID("00000000-0000-4000-8000-000000000101")
+    version = UUID("00000000-0000-4000-8000-000000000301")
+    key = f"rental:public-tariffs:v1:{listing}:{version}"
+
+    @asynccontextmanager
+    async def connections() -> AsyncIterator[asyncpg.Connection]:
+        connection = await asyncpg.connect(dsn)
+        try:
+            yield connection
+        finally:
+            await connection.close()
+
+    async def run(api: TestClient) -> None:
+        async with connections() as db:
+            for fixture in ("seed-lr04-demo.sql", "seed-lr04-v1-catalog.sql"):
+                await db.execute((ROOT / "scripts" / fixture).read_text(encoding="utf-8"))
+            assert api.post("/v1/accounts", json=REGISTRATION).status_code == 201
+            await db.execute(
+                """
+                UPDATE accounts SET email = 'landlord@example.net',
+                    password_hash = (SELECT password_hash FROM accounts WHERE email = $1)
+                WHERE id = '00000000-0000-4000-8000-000000000002'
+                """,
+                REGISTRATION["email"],
+            )
+        owner = api.post(
+            "/v1/auth/token",
+            json={"email": "landlord@example.net", "password": REGISTRATION["password"]},
+        )
+        assert owner.status_code == 200
+        cache = ValkeyTariffCache(valkey, 60)
+        try:
+            async with Redis.from_url(valkey) as redis, await aio_pika.connect(rabbit) as broker:
+                channel = await broker.channel(publisher_confirms=True, on_return_raises=True)
+                exchange, queue = await declare(channel)
+                await redis.delete(key)
+                first = api.get("/v1/listings")
+                assert first.status_code == 200 and first.json()["items"]
+                assert await redis.pttl(key) > 40_000
+                warm_payload = await redis.get(key)
+                assert isinstance(warm_payload, bytes)
+                # A real Valkey pause outlasts the 50-ms client deadline without evicting the key.
+                await redis.client_pause(300, all=True)
+                fallback = api.get("/v1/listings")
+                assert fallback.status_code == 200 and fallback.json() == first.json()
+
+                hidden = api.post(
+                    f"/v1/listings/{listing}/visibility",
+                    headers={"Authorization": f"Bearer {owner.json()['access_token']}"},
+                    json={"action": "hide", "reason": "Ремонт"},
+                )
+                assert hidden.status_code == 200 and hidden.json()["visibility"] == "HIDDEN"
+                assert api.get(f"/v1/listings/{listing}").status_code == 404
+                assert await redis.exists(key)
+                assert await relay_one(connections, exchange)
+                async with connections() as db:
+                    assert (
+                        await db.fetchval(
+                            """
+                        SELECT count(*) FROM catalog_cache_outbox
+                        WHERE listing_id=$1 AND event_type='ListingHidden'
+                          AND published_at IS NOT NULL
+                        """,
+                            listing,
+                        )
+                        == 1
+                    )
+
+                await redis.client_pause(300, all=True)
+                assert await consume_one(queue, channel.default_exchange, cache)
+                delay_queue = await channel.get_queue(retry_queue(1), ensure=True)
+                assert delay_queue.declaration_result.message_count == 1
+                assert await redis.exists(key)
+
+                async with asyncio.timeout(10):
+                    while not await consume_one(queue, channel.default_exchange, cache):
+                        await asyncio.sleep(0.1)
+                assert not await redis.exists(key)
+
+                # Drive the actual polling task for a second, independent event.
+                await redis.set(key, warm_payload, ex=60)
+                restored = api.post(
+                    f"/v1/listings/{listing}/visibility",
+                    headers={"Authorization": f"Bearer {owner.json()['access_token']}"},
+                    json={"action": "restore"},
+                )
+                assert restored.status_code == 200 and restored.json()["visibility"] == "PUBLISHED"
+                worker = asyncio.create_task(run_catalog(connections, rabbit, cache))
+                try:
+                    async with asyncio.timeout(10):
+                        while await redis.exists(key):
+                            await asyncio.sleep(0.1)
+                finally:
+                    worker.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await worker
+        finally:
+            await cache.close()
+
+    settings = Settings(
+        database_url=dsn,
+        jwt_signing_secret=SIGNING_SECRET,
+        catalog_valkey_url=valkey,
+        catalog_cache_ttl_seconds=60,
+    )
+    with TestClient(create_app(settings), base_url=ORIGIN) as api:
+        asyncio.run(run(api))
