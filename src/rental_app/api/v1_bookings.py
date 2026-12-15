@@ -106,6 +106,7 @@ class ContractMetadata(BaseModel):
 
 
 class BookingDetails(BookingSummary):
+    role: BookingRole
     total_price: str
     currency: Literal["RUB"]
     deadline_at: datetime
@@ -209,6 +210,7 @@ def create_v1_bookings_router(
         return BookingDetails.model_validate(
             {
                 **summary_fields(row),
+                "role": row["role"],
                 "total_price": format(row["total_price"], ".2f"),
                 "currency": row["currency"],
                 "deadline_at": row["deadline_at"],

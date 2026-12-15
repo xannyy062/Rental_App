@@ -15,7 +15,9 @@ from rental_app.accounts.api import read_account
 from rental_app.accounts.service import AccountService
 from rental_app.api.cursors import Cursors
 from rental_app.api.problems import ApiProblemError
-from rental_app.bookings.domain.values import RentalType
+from rental_app.bookings.domain.errors import InvalidTariffError
+from rental_app.bookings.domain.pricing import calculate_price
+from rental_app.bookings.domain.values import DateRange, Money, RentalType
 from rental_app.bookings.v1_booking import Connections
 from rental_app.catalog.policy import AlreadyDecidedError, ModeratorRequiredError
 from rental_app.catalog.ports import CardVersion, PublicTariffCache
@@ -79,6 +81,7 @@ class AvailablePeriod(BaseModel):
 
 class Availability(BaseModel):
     periods: list[AvailablePeriod]
+    total_price: str | None = None
 
 
 class Candidate(BaseModel):
@@ -269,8 +272,10 @@ def create_catalog_router(
             raise ApiProblemError("not-found")
         return Response(data, media_type="image/jpeg")
 
-    @router.get("/listings/{id}/availability")
-    async def get_availability(id: UUID, start_date: date, end_date: date) -> Availability:
+    @router.get("/listings/{id}/availability", response_model_exclude_none=True)
+    async def get_availability(
+        id: UUID, start_date: date, end_date: date, rental_type: RentalType | None = None
+    ) -> Availability:
         validate_range(start_date, end_date)
         try:
             async with (
@@ -278,16 +283,33 @@ def create_catalog_router(
                 connection.transaction(isolation="repeatable_read", readonly=True),
             ):
                 catalog = CatalogPostgres(connection)
-                if await catalog.public(id) is None:
+                listing = await catalog.public(id)
+                if listing is None:
                     raise ApiProblemError("not-found")
                 periods = await catalog.free(id, start_date, end_date)
         except (PostgresError, InterfaceError, OSError):
             raise ApiProblemError("unavailable") from None
+        total = None
+        if rental_type and any(
+            r["range_start"] <= start_date and r["range_end"] >= end_date for r in periods
+        ):
+            for tariff in public_listing(listing, listing["tariffs"]).tariffs:
+                if tariff.type == rental_type:
+                    try:
+                        price = calculate_price(
+                            DateRange(start_date, end_date),
+                            rental_type,
+                            Money(Decimal(tariff.rate)),
+                        )
+                    except InvalidTariffError as exc:
+                        raise ApiProblemError("validation") from exc
+                    total = format(price.amount, ".2f")
         return Availability(
+            total_price=total,
             periods=[
                 AvailablePeriod(start_date=r["range_start"], end_date=r["range_end"])
                 for r in periods
-            ]
+            ],
         )
 
     @router.get("/moderation/listing-versions")

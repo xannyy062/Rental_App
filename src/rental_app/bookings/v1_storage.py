@@ -50,6 +50,7 @@ SAVE_KEY = """
 DETAILS = """
     SELECT b.id, b.listing_id, b.status, b.start_date, b.end_date, b.created_at,
            b.total_price, b.currency, b.deadline_at,
+           CASE WHEN b.tenant_id = $2 THEN 'tenant' ELSE 'landlord' END AS role,
            b.rental_terms ->> 'rental_type' AS rental_type,
            b.rental_terms ->> 'terms' AS rental_rules,
            CASE WHEN b.confirmed_at IS NOT NULL THEN v.private_address END AS private_address

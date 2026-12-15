@@ -174,7 +174,21 @@ class PostgresSubmissions:
     async def version(self, owner: UUID, listing_id: UUID, version_id: UUID) -> Record | None:
         return await self.connection.fetchrow(
             """
-            SELECT v.id, v.listing_id, v.version_number, v.moderation_status, v.created_at
+            SELECT v.id, v.listing_id, v.version_number, v.moderation_status, v.created_at,
+                json_build_object(
+                    'district', v.district, 'rooms', v.rooms, 'description', v.description,
+                    'rules', v.rules, 'latitude', v.latitude, 'longitude', v.longitude,
+                    'tariffs', (SELECT json_agg(json_build_object(
+                        'type', rental_type, 'rate', rate::text) ORDER BY rental_type)
+                        FROM rental_tariffs WHERE listing_version_id = v.id),
+                    'availability', (SELECT json_agg(json_build_object(
+                        'start', start_date, 'end', end_date) ORDER BY start_date)
+                        FROM available_periods WHERE listing_version_id = v.id),
+                    'photo_ids', ARRAY(SELECT photo_id FROM listing_photos
+                        WHERE listing_version_id = v.id ORDER BY position),
+                    'amenity_ids', ARRAY(SELECT amenity_id FROM listing_amenities
+                        WHERE listing_version_id = v.id ORDER BY amenity_id)
+                ) AS fields
             FROM listing_versions AS v JOIN listings AS l ON l.id = v.listing_id
             JOIN accounts AS owner ON owner.id = l.landlord_id
             WHERE v.id = $1 AND l.id = $2 AND owner.id = $3 AND owner.status = 'ACTIVE'
