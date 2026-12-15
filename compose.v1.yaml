@@ -14,7 +14,7 @@ services:
       LOCAL_BOOKING_LIFECYCLE_ENABLED: "true"
       LOCAL_DEMO_CODE_SPOOL: /run/rental-demo-mails
       JWT_SIGNING_SECRET: ${JWT_SIGNING_SECRET:?Set JWT_SIGNING_SECRET for this local demo}
-      AUTH_ALLOWED_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080"]'
+      AUTH_ALLOWED_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080","http://127.0.0.1:5173"]'
     volumes:
       - ./alembic.ini:/app/alembic.ini:ro
       - ./migrations:/app/migrations:ro
