@@ -34,7 +34,7 @@ class ValkeyTariffCache:
         self.ttl_seconds = ttl_seconds
         self.client: Redis = Redis.from_url(
             url,
-            decode_responses=True,
+            decode_responses=False,
             socket_timeout=CACHE_TIMEOUT_SECONDS,
             socket_connect_timeout=CACHE_TIMEOUT_SECONDS,
             retry=Retry(NoBackoff(), retries=0),
@@ -53,13 +53,14 @@ class ValkeyTariffCache:
             return None
         found = {}
         for card, value in zip(cards, values, strict=True):
-            if not isinstance(value, str):
+            if not isinstance(value, bytes):
                 continue
             try:
-                TARIFFS.validate_json(value, strict=True)
-            except ValidationError:
+                payload = value.decode("utf-8")
+                TARIFFS.validate_json(payload, strict=True)
+            except (UnicodeDecodeError, ValidationError):
                 continue
-            found[card] = value
+            found[card] = payload
         return found
 
     async def put_many(self, entries: Mapping[CardVersion, str]) -> None:
