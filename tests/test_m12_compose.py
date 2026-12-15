@@ -38,9 +38,16 @@ def test_m12_durable_notifications(tmp_path: Path, profile: str) -> None:
         pytest.skip("Set RUN_M12_COMPOSE=1 for an isolated real Compose project")
     project = f"rental-m12-test-{uuid4().hex[:8]}"
     override = tmp_path / "compose.override.yaml"
-    override.write_text(
-        'services:\n  api:\n    ports: !override ["127.0.0.1::8080"]\n', encoding="utf-8"
-    )
+    image = os.getenv("LR06_TEST_IMAGE")
+    services = 'services:\n  api:\n    ports: !override ["127.0.0.1::8080"]\n'
+    if image:
+        assert re.fullmatch(r"ghcr\.io/xannyy062/rental-app:sha-[0-9a-f]{40}", image)
+        services += (
+            f"    image: {image}\n    build: !reset null\n"
+            "    pull_policy: never\n    volumes: !reset []\n"
+            f"  worker:\n    image: {image}\n    build: !reset null\n    pull_policy: never\n"
+        )
+    override.write_text(services, encoding="utf-8")
     if long_outage and os.getenv("RUN_M12_NFR02") != "1":
         pytest.skip("Set RUN_M12_NFR02=1 for the real ten-minute SMTP outage")
     env = {**os.environ, "JWT_SIGNING_SECRET": token_urlsafe(48)}
@@ -97,7 +104,8 @@ def test_m12_durable_notifications(tmp_path: Path, profile: str) -> None:
 
     try:
         compose("up", "-d", "--wait", "db")
-        compose("build", "api", "worker")
+        if not image:
+            compose("build", "api", "worker")
         compose("run", "-T", "--rm", "--no-deps", "api", "alembic", "upgrade", "head")
         assert sql("SELECT version_num FROM alembic_version") == "0022"
         for seed in ("seed-lr04-demo.sql", "seed-lr04-v1-catalog.sql"):
@@ -150,6 +158,12 @@ def test_m12_durable_notifications(tmp_path: Path, profile: str) -> None:
                 return response.headers["Location"]
 
             assert api.get("/health").status_code == 200
+            if image:
+                version = api.get("/version")
+                assert (
+                    version.status_code == 200
+                    and version.json()["version"] == image.rsplit(":", 1)[1]
+                )
             if profile == "catalog":
                 compose("up", "-d", "--wait", "rabbitmq", "valkey")
                 version = "00000000-0000-4000-8000-000000000301"
