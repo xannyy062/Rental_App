@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
 from typing import cast
@@ -161,11 +162,18 @@ async def process_one(
     return True
 
 
-async def run_worker(connections: Connections, font: Path) -> None:
+async def run_worker(
+    connections: Connections, font: Path, *, wake: asyncio.Event | None = None
+) -> None:
     while True:
         try:
             if await process_one(connections, font):
                 continue
         except (PostgresError, InterfaceError, OSError, TimeoutError):
             logger.warning("local_pdf_worker_database_unavailable")
-        await asyncio.sleep(0.5)
+        if wake is None:
+            await asyncio.sleep(0.5)
+        else:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(wake.wait(), timeout=0.5)
+            wake.clear()
