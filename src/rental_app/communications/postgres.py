@@ -219,13 +219,17 @@ class Communications:
     ) -> list[Record]:
         return await self.db.fetch(
             f"""
-            SELECT n.id, n.created_at, m.conversation_id, n.message_id
+            SELECT n.id,n.created_at,m.conversation_id,n.message_id,e.aggregate_id AS booking_id,
+                CASE e.event_type WHEN 'BookingConfirmed' THEN 'BOOKING_CONFIRMED'
+                    WHEN 'BookingWithdrawn' THEN 'BOOKING_WITHDRAWN'
+                    ELSE 'CHAT_MESSAGE' END AS kind
             FROM (
-                SELECT id, created_at, message_id FROM in_app_notifications
+                SELECT id,created_at,message_id,event_id FROM in_app_notifications
                 WHERE recipient_id = $1 {CURSOR}
                 ORDER BY created_at DESC, id DESC LIMIT $4
             ) AS n
-            JOIN conversation_messages AS m ON m.id = n.message_id
+            LEFT JOIN conversation_messages AS m ON m.id=n.message_id
+            LEFT JOIN outbox_events AS e ON e.id=n.event_id
             ORDER BY n.created_at DESC, n.id DESC
             """,
             actor,
@@ -237,9 +241,13 @@ class Communications:
     async def notification(self, actor: UUID, identifier: UUID) -> Record:
         row = await self.db.fetchrow(
             """
-            SELECT n.id, n.created_at, m.conversation_id, n.message_id
+            SELECT n.id,n.created_at,m.conversation_id,n.message_id,e.aggregate_id AS booking_id,
+                CASE e.event_type WHEN 'BookingConfirmed' THEN 'BOOKING_CONFIRMED'
+                    WHEN 'BookingWithdrawn' THEN 'BOOKING_WITHDRAWN'
+                    ELSE 'CHAT_MESSAGE' END AS kind
             FROM in_app_notifications AS n
-            JOIN conversation_messages AS m ON m.id = n.message_id
+            LEFT JOIN conversation_messages AS m ON m.id=n.message_id
+            LEFT JOIN outbox_events AS e ON e.id=n.event_id
             WHERE n.recipient_id = $1 AND n.id = $2
             """,
             actor,

@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 from asyncpg import Connection, Record
 
+from rental_app.booking_events import enqueue_booking_event
 from rental_app.bookings.ports import BookingStoreError
 from rental_app.bookings.v1_history import (
     BookingNotFoundError,
@@ -112,6 +113,10 @@ class BookingPayments:
         )
         if row is None:
             raise BookingStoreError("Booking history was not returned")
+        if new_status == "CANCELLED" and actor is not None:
+            await enqueue_booking_event(
+                self.connection, row["id"], booking["id"], "BookingWithdrawn", instant
+            )
         return row
 
     async def full_return(self, booking: UUID, instant: datetime, actor: UUID | None) -> None:

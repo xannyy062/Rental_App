@@ -2088,6 +2088,10 @@ components:
         body: {type: string, minLength: 1, maxLength: 4000}
         created_at: {type: string, format: date-time}
     InAppNotification:
+      oneOf:
+        - $ref: '#/components/schemas/ChatNotification'
+        - $ref: '#/components/schemas/BookingNotification'
+    ChatNotification:
       type: object
       additionalProperties: false
       required: [id, kind, conversation_id, message_id, created_at]
@@ -2096,6 +2100,15 @@ components:
         kind: {type: string, const: CHAT_MESSAGE}
         conversation_id: {$ref: '#/components/schemas/UUID'}
         message_id: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+    BookingNotification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, booking_id, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        kind: {type: string, enum: [BOOKING_CONFIRMED, BOOKING_WITHDRAWN]}
+        booking_id: {$ref: '#/components/schemas/UUID'}
         created_at: {type: string, format: date-time}
     UUID:
       type: string

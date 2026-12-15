@@ -9,7 +9,7 @@ services:
     environment:
       DATABASE_URL: postgresql://rental:rental_demo@db:5432/rental_lr04_v1
       ENVIRONMENT: development
-      LOCAL_PDF_WORKER_ENABLED: "true"
+      LOCAL_PDF_WORKER_ENABLED: "${LOCAL_PDF_WORKER_ENABLED:-false}"
       LOCAL_BOOKING_LIFECYCLE_ENABLED: "true"
       LOCAL_DEMO_CODE_SPOOL: /run/rental-demo-mails
       JWT_SIGNING_SECRET: ${JWT_SIGNING_SECRET:?Set JWT_SIGNING_SECRET for this local demo}
@@ -28,6 +28,50 @@ services:
       timeout: 3s
       retries: 15
 
+  worker:
+    build:
+      context: .
+    command: ["python", "-m", "rental_app.worker"]
+    environment:
+      DATABASE_URL: postgresql://rental:rental_demo@db:5432/rental_lr04_v1
+      ENVIRONMENT: development
+      RABBITMQ_URL: amqp://rental:rental_demo@rabbitmq:5672/
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_MAX_ATTEMPTS: "${SMTP_MAX_ATTEMPTS:-32}"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+  rabbitmq:
+    image: rabbitmq:4.2.0-management
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: rental
+      RABBITMQ_DEFAULT_PASS: rental_demo
+    ports:
+      - "127.0.0.1::15672"
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  mailpit:
+    image: axllent/mailpit:v1.27.0
+    ports:
+      - "127.0.0.1::8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 2s
+
   db:
     extends:
       file: compose.yaml
@@ -39,3 +83,4 @@ services:
 
 volumes:
   pgdata:
+  rabbitdata:
