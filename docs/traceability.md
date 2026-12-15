@@ -19,7 +19,7 @@ BR-01–BR-03 и NFR-01–NFR-09 — проектные цели; NFR-10 фик�
 | ID | Требование | Приоритет | Источник | Решение | Код | Проверка | Состояние |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | FR-01 | Аккаунт и вход | Must | Съёмщик, рентье / US-01 | [0004](adr/0004-authentication-strategy.md) | [API аккаунтов](../src/rental_app/api/v1_accounts.py) | [Регистрация и сессии](../tests/test_v1_accounts.py) | Основные HTTP-сценарии |
-| FR-02 | Публикация и поиск | Must | Стороны, модератор / US-02–07 | [0003](adr/0003-architecture-style.md), [0005](adr/0005-catalog-caching.md) | [Каталог](../src/rental_app/api/v1_catalog.py) | [Поиск, подача и модерация](../tests/test_v1_accounts.py) | HTTP каталога; UI и карта не проверяются |
+| FR-02 | Публикация и поиск | Must | Стороны, модератор / US-02–07 | [0003](adr/0003-architecture-style.md), [0005](adr/0005-catalog-caching.md) | [Каталог](../src/rental_app/api/v1_catalog.py), [экран поиска](../frontend/src/CatalogApp.vue) | [HTTP](../tests/test_v1_accounts.py), [Playwright](../frontend/tests/catalog.spec.js) | HTTP каталога, посуточная выдача и карта на локальном стенде |
 | FR-03 | Закрепление периода, ответ, отмена | Must | Стороны, BR-01 / US-08–10 | [0003](adr/0003-architecture-style.md), [0005](adr/0005-catalog-caching.md) | [Агрегат](../src/rental_app/bookings/domain/models.py), [учебный маршрут](../src/rental_app/bookings/api/bookings.py) | [Бронирование, права и отказ](../tests/test_v1_accounts.py), [конкурентная запись](../tests/test_v1_booking_concurrency.py) | Учебный HTTP и защищённое бронирование на PostgreSQL |
 | FR-04 | Договор, расчёт, подпись, завершение | Must | Стороны, BR-02 / US-13/15/16/18 | [0003](adr/0003-architecture-style.md), [0004](adr/0004-authentication-strategy.md) | [Переходы по времени](../src/rental_app/bookings/lifecycle.py) | [Подписи, выплата и завершение](../tests/test_v1_signatures.py), [возвраты](../tests/test_v1_complaints.py) | Локальный договор и виртуальный журнал |
 | FR-05 | Обсуждение условий | Should | Стороны / US-11 | [0003](adr/0003-architecture-style.md), [0004](adr/0004-authentication-strategy.md) | — | — | Спроектировано |
@@ -55,17 +55,22 @@ BR-01–BR-03 и NFR-01–NFR-09 — проектные цели; NFR-10 фик�
 
 ## Критерии приёмки: проверки и план
 
+ЛР 8. [Сценарии, экраны и реальные операции](catalog-demo.md) охватывают FR-01–07.
+Браузерные проверки разделены на [сессию и отзыв заявки](../frontend/tests/session.spec.js),
+[каталог и карту](../frontend/tests/catalog.spec.js) и [сделку с жалобой и возвратом](../frontend/tests/journey.spec.js).
+Проверки на PostgreSQL по отдельным правилам приведены в таблице.
+
 Ниже перечень по историям и отдельным AC-FR. Там, где проверка выполнена, указана ссылка на тест; остальное описывает план, а не факт исполнения.
 
 | Критерий | Требование | История | Проверка или план |
 | --- | --- | --- | --- |
 | AC-01.1–5 | FR-01 | US-01 | ЛР 4Б/5: регистрация, права, блокировка |
 | AC-02.1–5 | FR-02 | US-02 | ЛР 4А/4Б/5/8: валидация, версия, дубли |
-| AC-03.1–5 | FR-02 | US-03 | ЛР 4Б: свой список, скрытие/восстановление, запрет обхода проверены [HTTP-тестом](../tests/test_v1_accounts.py); разрешение модератора и UI впереди |
+| AC-03.1–5 | FR-02 | US-03 | [HTTP-тест](../tests/test_v1_accounts.py) и [скрытие, восстановление и редактирование в браузере](../frontend/tests/journey.spec.js). Снятие ограничения модератором в браузере не проверено |
 | AC-04.1–5 | FR-02 | US-04 | ЛР 4Б/5/8: полномочия и решение модерации |
-| AC-05.1 | FR-02 | US-05 | ЛР 4Б: [HTTP-тесты каталога на PostgreSQL](../tests/test_v1_accounts.py) проверяют фильтры цены, дат, удобств и рейтинга, включая порог, текущую версию и пагинацию; проверки UI — ЛР 8 |
+| AC-05.1 | FR-02 | US-05 | ЛР 4Б — [HTTP-тесты каталога на PostgreSQL](../tests/test_v1_accounts.py) проверяют фильтры цены, дат, удобств и рейтинга, включая порог, текущую версию и пагинацию. ЛР 8 — [параметры запроса](../frontend/tests/catalog.test.js), посуточная выдача, комнаты, пустой результат и сброс (AC-05.2) в [браузере](../frontend/tests/catalog.spec.js) |
 | AC-05.2–4 | FR-02 | US-05 | ЛР 4А/5/8: пустая выдача, смежные даты и тарифы |
-| AC-06.1–3 | FR-02 | US-06 | ЛР 8: карта и отказ внешней службы |
+| AC-06.1–3 | FR-02 | US-06 | ЛР 8 — [метки текущей выдачи](../frontend/src/CatalogMap.vue), [проверка перехода в список и отказа тайлов](../frontend/tests/catalog.spec.js). Из списка открывается [карточка](../frontend/src/AccommodationPage.vue) |
 | AC-07.1–4 | FR-02 | US-07 | ЛР 4Б/7/8: публичные и приватные данные |
 | AC-08.1–7 | FR-03 | US-08 | LR03-08 — [интервалы, цена, снимок и дедлайн](../tests/test_booking_domain.py). LR03-09 — [тесты сервиса и атомарного резервирования](../tests/test_booking_service.py), [HTTP](../tests/test_bookings_api.py). ЛР 4А (М09) — [ограничение PostgreSQL](../tests/test_migrations.py) для AC-08.4–5 и [20 конкурентных HTTP-запросов](../tests/test_postgres_booking_app.py) для AC-08.4 в учебном режиме |
 | AC-09.1–4 | FR-03 | US-09 | ЛР 3Б/4Б/5: переходы и границы |
