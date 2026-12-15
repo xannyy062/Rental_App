@@ -29,11 +29,12 @@ measure_edit() {
 }
 before_ms=$(measure_edit "$work/before" rental-app:lr06b-warm-before)
 after_ms=$(measure_edit "$work/after" rental-app:lr06b-warm-after)
-bytes() {
-    docker image inspect --format '{{.Size}}' "$1"
+measure_size() {
+    docker save --output "$work/size.tar" "$1"
+    python3 scripts/lr06-image-size.py "$work/size.tar"
 }
-before=$(bytes "$baseline")
-after=$(bytes "$candidate")
+before=$(measure_size "$baseline")
+after=$(measure_size "$candidate")
 percent=$(((before - after) * 10000 / before))
 # Absolute limit protects against future growth; relative gate enforces the lab criterion.
 max_bytes=155000000
