@@ -273,6 +273,7 @@ def test_versioned_bookings_persist_and_scope_access(
     pending = client.get(location, headers=actor)
     verify_contract("/v1/bookings/{id}", "GET", pending, identifier=first_body["id"])
     assert "private_address" not in pending.json()
+    assert pending.json()["role"] == "tenant"
     asyncio.run(
         execute("UPDATE bookings SET status = 'CONFIRMED' WHERE id = $1::uuid", first_body["id"])
     )
@@ -428,6 +429,12 @@ def test_public_catalog_and_moderation_use_postgresql(
     assert [item["id"] for item in search.json()["items"]] == [listing_id]
     assert client.get("/v1/listings", params={"max_rate": "2500.49"}).json()["items"] == []
     assert client.get(listing + "/availability", params=ranges).json() == {"periods": [ranges]}
+    for kind, expected in (("daily", "15003.00"), ("monthly", "5806.45")):
+        quote = client.get(listing + "/availability", params={**ranges, "rental_type": kind})
+        assert quote.json()["total_price"] == expected
+    reviews = client.get(listing + "/reviews")
+    verify_contract("/v1/listings/{id}/reviews", "GET", reviews, identifier=listing_id)
+    assert reviews.json()["review_count"] == 0
 
     reserved = client.post(
         "/v1/bookings",
@@ -440,6 +447,8 @@ def test_public_catalog_and_moderation_use_postgresql(
         },
     )
     assert reserved.status_code == 201
+    occupied = client.get(listing + "/availability", params={**ranges, "rental_type": "daily"})
+    assert "total_price" not in occupied.json()
     assert (
         client.get("/v1/listings", params={**ranges, "rental_type": "monthly"}).json()["items"]
         == []
@@ -1106,6 +1115,11 @@ def test_listing_submissions_hide_until_moderated(
     old_version = initial.headers["Location"]
     public_photo = f"{path}/photos/{photo}"
     assert client.get(old_version, headers=owner).json() == data
+    editable = old_version + "?include_fields=true"
+    fields = client.get(editable, headers=owner).json()["fields"]
+    assert fields == {**details, "latitude": None, "longitude": None}
+    assert client.get(editable, headers=reviewer).status_code == 404
+    assert client.get(path + "/reviews").status_code == 404
     assert client.get(old_version, headers=reviewer).status_code == 404
     assert client.get(path).status_code == 404
     assert client.get(public_photo).status_code == 404
