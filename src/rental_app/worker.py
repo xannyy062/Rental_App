@@ -3,13 +3,15 @@
 import asyncio
 import signal
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from typing import cast
 
 import asyncpg
 
 from rental_app.booking_broker import run_broker
 from rental_app.booking_mail import run_mail
+from rental_app.catalog.broker import run_catalog
+from rental_app.catalog.valkey import ValkeyTariffCache
 from rental_app.config import get_settings
 from rental_app.contracts.pdf_jobs import run_worker
 from rental_app.contracts.pdf_render import resolve_font
@@ -35,7 +37,14 @@ async def main() -> None:
             async with pool.acquire(timeout=5) as proxy:
                 yield cast(asyncpg.Connection, proxy)
 
-        async with asyncio.TaskGroup() as tasks:
+        async with AsyncExitStack() as resources:
+            cache = None
+            if settings.catalog_valkey_url is not None:
+                cache = ValkeyTariffCache(
+                    str(settings.catalog_valkey_url), settings.catalog_cache_ttl_seconds
+                )
+                resources.push_async_callback(cache.close)
+            tasks = await resources.enter_async_context(asyncio.TaskGroup())
             running = [
                 tasks.create_task(
                     run_broker(connections, settings.rabbitmq_url.get_secret_value(), wake)
@@ -52,6 +61,12 @@ async def main() -> None:
                     run_worker(connections, resolve_font(settings.local_pdf_font_path), wake=wake)
                 ),
             ]
+            if cache is not None:
+                running.append(
+                    tasks.create_task(
+                        run_catalog(connections, settings.rabbitmq_url.get_secret_value(), cache)
+                    )
+                )
             await shutdown.wait()
             for task in running:
                 task.cancel()
