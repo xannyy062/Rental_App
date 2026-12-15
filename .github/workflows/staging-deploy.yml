@@ -69,8 +69,29 @@ jobs:
             "${ssh_cmd[@]}" 'set -eu; umask 077; mkdir -p "$HOME/rental-staging"; tar -xf - -C "$HOME/rental-staging"'
           printf '%s\n' "$STAGING_ENV" |
             "${ssh_cmd[@]}" 'set -eu; umask 077; cd "$HOME/rental-staging"; f=$(mktemp .env.staging.XXXXXX); cat > "$f"; mv -f -- "$f" .env.staging'
+          [[ "$GITHUB_ACTOR" =~ ^[A-Za-z0-9_-]{1,39}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          run_url="https://github.com/xannyy062/Rental_App/actions/runs/$GITHUB_RUN_ID"
           if [[ "$OPERATION" == deploy ]]; then
-            "${ssh_cmd[@]}" 'cd "$HOME/rental-staging"; bash scripts/staging-release.sh' deploy "$IMAGE_TAG"
+            "${ssh_cmd[@]}" 'cd "$HOME/rental-staging"; bash scripts/staging-release.sh' deploy "$IMAGE_TAG" "$GITHUB_ACTOR" "$run_url"
           else
-            "${ssh_cmd[@]}" 'cd "$HOME/rental-staging"; bash scripts/staging-release.sh' rollback
-          fi | tee -a "$GITHUB_STEP_SUMMARY"
+            "${ssh_cmd[@]}" 'cd "$HOME/rental-staging"; bash scripts/staging-release.sh rollback ""' "$GITHUB_ACTOR" "$run_url"
+          fi | tee "$RUNNER_TEMP/staging-release-output.log"
+      - name: Record result
+        if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+          OPERATION: ${{ inputs.operation }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          {
+            printf '### Staging release: %s\n\n' "$JOB_STATUS"
+            case "$OPERATION" in deploy|rollback) printf 'Operation: %s\n\n' "$OPERATION";; esac
+            if [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{40}$ ]]; then printf 'Requested: %s\n\n' "$IMAGE_TAG"; fi
+            if [[ -f "$RUNNER_TEMP/staging-release-output.log" ]]; then
+              sed -n 's/^release_result=/Host result: /p' "$RUNNER_TEMP/staging-release-output.log"
+            else
+              printf 'No host result. See the failed step.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
