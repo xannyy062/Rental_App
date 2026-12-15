@@ -158,13 +158,13 @@ $env:JWT_SIGNING_SECRET = uv run --locked python -c "import secrets; print(secre
 $project = "rental-lr04-v1-demo-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
 $stack = @('compose', '-f', 'compose.v1.yaml', '-p', $project)
 docker @stack up -d --wait db
-docker @stack build api
+docker @stack build api worker
 docker @stack run -T --rm --no-deps api alembic upgrade head
 Get-Content -Raw .\scripts\seed-lr04-demo.sql |
     docker @stack exec -T db psql -X -U rental -d rental_lr04_v1 -v ON_ERROR_STOP=1
 Get-Content -Raw .\scripts\seed-lr04-v1-catalog.sql |
     docker @stack exec -T db psql -X -U rental -d rental_lr04_v1 -v ON_ERROR_STOP=1
-docker @stack up -d --wait api
+docker @stack up -d --wait
 docker @stack exec -T api python -m rental_app.demo_seed
 ```
 
@@ -191,8 +191,9 @@ Compose-проекта (проверьте через `docker compose ls -a`; н
 умолчанию). Демо-seed не запускайте, существующий том не удаляйте.
 
 Сначала проверьте ревизию и сделайте резервную копию. При ошибке
-остановитесь. Если ревизия уже `0019`, повторять A–C не нужно;
-для ревизии раньше `0016` этот сценарий не предназначен.
+остановитесь. Если ревизия уже `0019` или `0020`, повторять A–C не нужно;
+для ревизии раньше `0016` этот сценарий не предназначен. Для обновления
+`0019` до `0020` используйте [runbook М12](../runbooks/async.md).
 
 ```powershell
 $stack = @('compose', '-f', 'compose.v1.yaml', '-p', 'rental-lr04-v1')
@@ -241,10 +242,15 @@ $invalid = docker @stack exec -T db psql -X -U rental -d rental_lr04_v1 -v ON_ER
 if ($LASTEXITCODE -ne 0 -or "$invalid".Trim() -ne '0') { throw 'Address keys differ' }
 docker @stack run -T --rm --no-deps api alembic upgrade 0019
 if ($LASTEXITCODE -ne 0) { throw 'Contract migration failed' }
-docker @stack up -d --wait api
+docker @stack run -T --rm --no-deps api alembic upgrade head
+if ($LASTEXITCODE -ne 0) { throw 'M12 migration failed' }
+docker @stack build worker
+if ($LASTEXITCODE -ne 0) { throw 'Worker build failed' }
+docker @stack up -d --wait
 ```
 
-Повторите проверки B. Чтобы вернуться к старому приложению, остановите
+Повторите проверки B. Для текущего М12 применяется 0020 после 0019.
+См. [runbook асинхронной обработки](../runbooks/async.md). Чтобы вернуться к старому приложению, остановите
 запись и сначала откатите схему на `0018`. Подробнее:
 [ADR 0007](../adr/0007-canonical-address-rollout.md).
 
@@ -263,7 +269,7 @@ docker @stack up -d --wait api
 
 ### Учебный PDF в локальном режиме
 
-- `compose.v1.yaml` явно включает `LOCAL_PDF_WORKER_ENABLED`. Сервис
+- В `compose.v1.yaml` PDF обрабатывает отдельный сервис worker. Он
   подхватывает существующее задание из PostgreSQL после подтверждения:
   отдельный этап арендует строку, рисует документ со снимком условий,
   сохраняет PDF и его SHA-256 в БД. Получение не требует внешней сети.
@@ -280,7 +286,8 @@ docker @stack up -d --wait api
   `{"kind":"INITIAL"}`, пока действует дедлайн оплаты. Для `FINAL`
   нужна сохранённая пара подписей. Срок и бронь повтор не изменяет.
 - PostgreSQL и встроенный рендерер служат локальной демонстрации.
-  Внешние RabbitMQ, WeasyPrint и S3 и нагрузочная цель не заявлены.
+  RabbitMQ будит worker после подтверждения, а PostgreSQL хранит и восстанавливает задания.
+  Внешние WeasyPrint и S3 и нагрузочная цель не заявлены.
   Активный модератор может скачать документ по открытой жалобе по этой сделке.
 
 ## Публичные отзывы и рейтинг
