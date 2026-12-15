@@ -573,6 +573,10 @@ paths:
       tags: [catalog]
       parameters:
         - *catalogId
+        - name: include_fields
+          in: query
+          description: Включить значения формы для новой версии, только для владельца.
+          schema: {type: boolean, default: false}
         - name: version_id
           in: path
           required: true
@@ -625,6 +629,10 @@ paths:
       security: []
       parameters:
         - *catalogId
+        - name: rental_type
+          in: query
+          description: Запросить предварительную цену в рублях на весь свободный период.
+          schema: {type: string, enum: [daily, monthly]}
         - <<: *catalogStart
           required: true
         - <<: *catalogEnd
@@ -639,6 +647,7 @@ paths:
                 additionalProperties: false
                 required: [periods]
                 properties:
+                  total_price: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
                   periods:
                     type: array
                     items: {$ref: '#/components/schemas/AvailabilityPeriod'}
@@ -814,6 +823,24 @@ paths:
         '404': {description: Сделка недоступна автору., content: *problemContent}
         '409': {description: Сделка не завершена или отзыв этой стороны уже существует., content: *problemContent}
         '422': {description: Невалидная оценка или тело., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/reviews:
+    get:
+      operationId: listListingOwnerReviews
+      summary: Получить публичные отзывы о владельце опубликованного жилья
+      tags: [catalog]
+      security: []
+      parameters: [*catalogId, *catalogLimit, *catalogCursor]
+      responses:
+        '200':
+          description: Публичная репутация без идентификатора владельца.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicReviewsPage'}
+              example: {items: [], next_cursor: null, average_rating: null, review_count: 0}
+        '404': {description: Объявление недоступно., content: *problemContent}
+        '422': {description: Некорректный запрос., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/accounts/{id}/reviews:
@@ -2158,6 +2185,7 @@ components:
         - type: object
           required: [total_price, currency, deadline_at, rental_type, rental_rules]
           properties:
+            role: {type: string, enum: [tenant, landlord]}
             total_price: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
             currency: {type: string, const: RUB}
             deadline_at: {type: string, format: date-time}
@@ -2256,6 +2284,7 @@ components:
       additionalProperties: false
       required: [id, listing_id, version_number, moderation_status, created_at]
       properties:
+        fields: {$ref: '#/components/schemas/ListingVersionFields'}
         id: {$ref: '#/components/schemas/UUID'}
         listing_id: {$ref: '#/components/schemas/UUID'}
         version_number: {type: integer, minimum: 1}
