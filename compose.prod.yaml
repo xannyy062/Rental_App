@@ -1,0 +1,91 @@
+name: rental-staging
+
+x-rental: &rental
+  image: ${RENTAL_IMAGE:?Set RENTAL_IMAGE to the checked image digest}
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 30s
+  environment: &runtime
+    DATABASE_URL: ${STAGING_DATABASE_URL:?Set STAGING_DATABASE_URL}
+    JWT_SIGNING_SECRET: ${STAGING_JWT_SECRET:?Set STAGING_JWT_SECRET}
+    ENVIRONMENT: production
+    BOOKING_STORE: postgres
+    CATALOG_VALKEY_URL: redis://valkey:6379/0
+  depends_on:
+    db:
+      condition: service_healthy
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  mem_limit: 512m
+  cpus: 1.0
+
+services:
+  api:
+    <<: *rental
+    environment:
+      <<: *runtime
+      AUTH_ALLOWED_ORIGINS: ${STAGING_AUTH_ORIGINS:-["http://localhost:8080"]}
+    ports:
+      - "127.0.0.1:${STAGING_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  worker:
+    <<: *rental
+    command: ["python", "-m", "rental_app.worker"]
+    environment:
+      <<: *runtime
+      RABBITMQ_URL: ${STAGING_RABBITMQ_URL:?Set STAGING_RABBITMQ_URL}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+    healthcheck:
+      disable: true
+
+  db:
+    image: postgres:17.12-alpine3.24
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rental_staging
+      POSTGRES_USER: rental
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?Set STAGING_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rental", "-d", "rental_staging"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    mem_limit: 768m
+    cpus: 1.0
+
+  rabbitmq:
+    image: rabbitmq:4.2.0-management
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: rental
+      RABBITMQ_DEFAULT_PASS: ${STAGING_RABBITMQ_PASSWORD:?Set STAGING_RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    mem_limit: 768m
+    cpus: 1.0
+
+  valkey:
+    image: valkey/valkey:8.1.13-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+
+  mailpit:
+    image: axllent/mailpit:v1.27.0
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+
+volumes:
+  pgdata:
+  rabbitdata:

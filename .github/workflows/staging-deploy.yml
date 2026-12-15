@@ -1,0 +1,97 @@
+name: Staging Deploy and Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation
+        type: choice
+        options: [deploy, rollback]
+        required: true
+      image_tag:
+        description: sha-<full commit SHA>; leave blank for rollback
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rental-staging-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Deploy or roll back on staging
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          REMOTE_HOST: ${{ vars.STAGING_SSH_HOST }}
+          REMOTE_USER: ${{ vars.STAGING_SSH_USER }}
+          REMOTE_PORT: ${{ vars.STAGING_SSH_PORT }}
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+          STAGING_ENV: ${{ secrets.STAGING_COMPOSE_ENV }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$OPERATION" == deploy ]]; then
+            [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{40}$ ]]
+          elif [[ "$OPERATION" == rollback ]]; then
+            [[ -z "$IMAGE_TAG" ]]
+          else
+            exit 2
+          fi
+          [[ "$REMOTE_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$REMOTE_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          REMOTE_PORT="${REMOTE_PORT:-22}"
+          [[ "$REMOTE_PORT" =~ ^[0-9]{1,5}$ ]]
+          (( 10#$REMOTE_PORT >= 1 && 10#$REMOTE_PORT <= 65535 ))
+          [[ -n "$SSH_KEY" && -n "$SSH_KNOWN_HOSTS" && -n "$STAGING_ENV" ]]
+          auth_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$auth_dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$auth_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$auth_dir/known_hosts"
+          ssh_cmd=(ssh -i "$auth_dir/key" -p "$REMOTE_PORT" -o BatchMode=yes
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$auth_dir/known_hosts" -o ConnectTimeout=15
+            "$REMOTE_USER@$REMOTE_HOST")
+          git archive --format=tar HEAD compose.prod.yaml scripts/staging-release.sh |
+            "${ssh_cmd[@]}" 'set -eu; umask 077; mkdir -p "$HOME/rental-staging"; tar -xf - -C "$HOME/rental-staging"'
+          printf '%s\n' "$STAGING_ENV" |
+            "${ssh_cmd[@]}" 'set -eu; umask 077; cd "$HOME/rental-staging"; f=$(mktemp .env.staging.XXXXXX); cat > "$f"; mv -f -- "$f" .env.staging'
+          [[ "$GITHUB_ACTOR" =~ ^[A-Za-z0-9_-]{1,39}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          run_url="https://github.com/xannyy062/Rental_App/actions/runs/$GITHUB_RUN_ID"
+          if [[ "$OPERATION" == deploy ]]; then
+            "${ssh_cmd[@]}" 'cd "$HOME/rental-staging"; bash scripts/staging-release.sh' deploy "$IMAGE_TAG" "$GITHUB_ACTOR" "$run_url"
+          else
+            "${ssh_cmd[@]}" 'cd "$HOME/rental-staging"; bash scripts/staging-release.sh rollback ""' "$GITHUB_ACTOR" "$run_url"
+          fi | tee "$RUNNER_TEMP/staging-release-output.log"
+      - name: Record result
+        if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+          OPERATION: ${{ inputs.operation }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          {
+            printf '### Staging release: %s\n\n' "$JOB_STATUS"
+            case "$OPERATION" in deploy|rollback) printf 'Operation: %s\n\n' "$OPERATION";; esac
+            if [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{40}$ ]]; then printf 'Requested: %s\n\n' "$IMAGE_TAG"; fi
+            if [[ -f "$RUNNER_TEMP/staging-release-output.log" ]]; then
+              sed -n 's/^release_result=/Host result: /p' "$RUNNER_TEMP/staging-release-output.log"
+            else
+              printf 'No host result. See the failed step.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
