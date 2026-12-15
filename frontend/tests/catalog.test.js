@@ -1,0 +1,42 @@
+import { expect, test } from 'vitest'
+import { defaults, filterError, located, price, searchParams } from '../src/catalog'
+
+test('search sends only daily rentals and the page size by default', () => {
+    expect(searchParams(defaults()).toString()).toBe('rental_type=daily&limit=12')
+})
+
+test('filters preserve repeated codes, exact rates and opaque cursors', () => {
+    const params = searchParams({ ...defaults(), rooms: 2, min_rate: '0',
+        max_rate: '999999999999', amenity: ['wifi', 'kitchen'] }, 'a+b=')
+    expect(params.getAll('amenity')).toEqual(['wifi', 'kitchen'])
+    expect(params.get('min_rate')).toBe('0.00')
+    expect(params.get('max_rate')).toBe('999999999999.00')
+    expect(params.get('rooms')).toBe('2')
+    expect(params.toString()).toContain('cursor=a%2Bb%3D')
+})
+
+test('incomplete and reversed ranges are rejected, equal prices are allowed', () => {
+    expect(filterError({ start_date: '2030-01-01' })).toBeTruthy()
+    expect(filterError({ start_date: '2030-01-01', end_date: '2030-01-01' })).toBeTruthy()
+    expect(filterError({ min_rate: '10', max_rate: '9' })).toBeTruthy()
+    expect(filterError({ min_rate: '10', max_rate: '10' })).toBe('')
+})
+
+test('the date range allows 366 nights, not 367', () => {
+    expect(filterError({ start_date: '2032-01-01', end_date: '2033-01-01' })).toBe('')
+    expect(filterError({ start_date: '2032-01-01', end_date: '2033-01-02' })).toBeTruthy()
+})
+
+test('a monthly rate never appears as the nightly price', () => {
+    const tariffs = [{ type: 'monthly', rate: '40000.00' }]
+    expect(price({ tariffs })).toBe('')
+    tariffs.push({ type: 'daily', rate: '3120.50' })
+    expect(price({ tariffs }).replaceAll(/\s/g, '')).toEqual('3120,5₽')
+})
+
+test('both coordinates must be present and in range', () => {
+    expect(located({ latitude: 55, longitude: 73 })).toBe(true)
+    expect(located({ latitude: null, longitude: 73 })).toBe(false)
+    expect(located({ latitude: 55 })).toBe(false)
+    expect(located({ latitude: 91, longitude: 73 })).toBe(false)
+})
