@@ -66,7 +66,7 @@ function payments(row) {
             <button class="primary" :disabled="busy">Сохранить решение</button>
         </form>
         <template v-else>
-            <form v-for="row in rows" :key="row.id" class="panel" @submit.prevent="decide(row)">
+            <form v-for="row in rows" :key="row.id" :data-listing="row.listing_id" class="panel" @submit.prevent="decide(row)">
                 <template v-if="complaints">
                     <h2>{{ labels[row.target_type] }} · {{ time(row.created_at) }}</h2>
                     <p>{{ row.reason }}</p>

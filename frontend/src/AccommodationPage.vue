@@ -17,6 +17,7 @@ const item = ref(null)
 const photos = ref([])
 const index = ref(0)
 const amenities = ref([])
+const own = ref(false)
 const onMap = ref(false)
 const kind = ref(route.query.tariff === 'monthly' ? 'monthly' : 'daily')
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Omsk' }).format(new Date())
@@ -34,13 +35,25 @@ const nightsText = computed(() => nights.value + ' ' + ({ one: 'ночь', few: 
 const active = computed(() => !account.value || account.value.status === 'ACTIVE')
 const picture = photo => '/v1/' + path + '/photos/' + photo
 
+async function ownsListing() {
+    if (!account.value || !active.value) return false
+    let cursor = ''
+    do {
+        const page = await request('accounts/me/listings?limit=100' + cursor)
+        if (page.items.some(entry => entry.id === id)) return true
+        cursor = page.next_cursor && '&cursor=' + encodeURIComponent(page.next_cursor)
+    } while (cursor)
+    return false
+}
+
 async function load() {
     item.value = await getDetails(id)
     photos.value = item.value.photo_ids || []
     if (!item.value.tariffs.some(t => t.type === kind.value)) kind.value = item.value.tariffs[0]?.type
-    const [available, directory] = await Promise.all([
-        request(path + '/availability?start_date=' + today + '&end_date=' + after(366)), getAmenities(),
+    const [available, directory, isOwner] = await Promise.all([
+        request(path + '/availability?start_date=' + today + '&end_date=' + after(366)), getAmenities(), ownsListing(),
     ])
+    own.value = isOwner
     periods.value = available.periods
     amenities.value = directory.items.filter(entry => item.value.amenity_codes?.includes(entry.code))
 }
@@ -73,7 +86,7 @@ function enter() {
     return false
 }
 function reserve() {
-    if (!total.value || !enter()) return
+    if (!total.value || own.value || !enter()) return
     run(async () => {
         const body = { listing_id: id, start_date: start.value, end_date: end.value, rental_type: kind.value }
         const payload = JSON.stringify(body)
@@ -139,7 +152,8 @@ function removePhoto() {
             <TaskState :busy="busy" :error="error" />
             <div class="booking-bar">
                 <div class="row"><span>Итого</span><strong aria-live="polite">{{ total ? money(total) : '—' }}</strong></div>
-                <button class="primary" :disabled="busy || !total || !active">Забронировать</button>
+                <RouterLink v-if="own" class="primary" :to="'/owner/' + id">Редактировать</RouterLink>
+                <button v-else class="primary" :disabled="busy || !total || !active">Забронировать</button>
             </div>
         </form>
         <div class="stack description">
@@ -150,7 +164,7 @@ function removePhoto() {
                 <p v-for="period in periods" :key="period.start_date">{{ day(period.start_date) }} — {{ day(period.end_date) }}</p>
                 <p v-if="!periods.length">Свободных дат нет</p>
             </details>
-            <div class="actions">
+            <div v-if="!own" class="actions">
                 <button v-if="active" :disabled="busy" @click="chat">Написать владельцу</button>
                 <RouterLink :to="'/complaints/listing/' + id">Пожаловаться</RouterLink>
             </div>

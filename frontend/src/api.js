@@ -25,7 +25,9 @@ const problems = {
     'invalid-signing-code': 'Код неверный или устарел',
     'review-exists': 'Вы уже оставили отзыв',
     'photo-size': 'Файл слишком большой',
-    'photo-format': 'Выберите изображение JPEG или PNG',
+    'photo-format': 'Выберите изображение JPEG, PNG или WebP',
+    'already-decided': 'Решение уже принято или появилась новая версия',
+    'communication-conflict': 'Диалог по этому объявлению недоступен',
     'rate-limited': 'Слишком много попыток. Повторите позже.',
     validation: 'Проверьте введённые данные и даты',
     forbidden: 'Это действие вам недоступно',
@@ -74,6 +76,9 @@ export async function request(path, { method = 'GET', body, headers = {}, signal
     if (!response.ok) {
         const error = await response.json().catch(() => ({}))
         const code = error.type?.split('/').pop()
+        if (code === 'credentials' && path !== 'auth/token') {
+            throw Object.assign(new Error('Войдите снова'), { status: response.status })
+        }
         throw Object.assign(new Error(problems[code] || (response.status === 409
             ? 'Действие больше недоступно. Обновите данные.' : 'Сервис временно недоступен')), {
             status: response.status, code,
@@ -102,6 +107,7 @@ export async function restore() {
     } catch { forget() }
 }
 export async function logout() {
-    await request('auth/session', { method: 'DELETE' })
+    try { await request('auth/session', { method: 'DELETE' }) }
+    catch (error) { if (error.status !== 401) throw error }
     forget()
 }

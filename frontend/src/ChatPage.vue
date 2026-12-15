@@ -17,8 +17,12 @@ onMounted(() => sending.run(async () => { thread.value = await request(path) }))
 async function sync() {
     if (busy.value) return
     const page = await request(messages)
+    error.value = ''
     const known = new Set(rows.value.map(row => row.id))
-    rows.value = [...page.items.filter(row => !known.has(row.id)), ...rows.value]
+    if (page.next_cursor && !page.items.some(row => known.has(row.id))) {
+        rows.value = page.items
+        cursor.value = page.next_cursor
+    } else rows.value = [...page.items.filter(row => !known.has(row.id)), ...rows.value]
 }
 poll(() => sync().catch(reason => { error.value = reason.message }), 4000)
 function send() {
