@@ -1,0 +1,76 @@
+name: Staging Deploy and Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation
+        type: choice
+        options: [deploy, rollback]
+        required: true
+      image_tag:
+        description: sha-<full commit SHA>; leave blank for rollback
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rental-staging-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Deploy or roll back on staging
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          REMOTE_HOST: ${{ vars.STAGING_SSH_HOST }}
+          REMOTE_USER: ${{ vars.STAGING_SSH_USER }}
+          REMOTE_PORT: ${{ vars.STAGING_SSH_PORT }}
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+          STAGING_ENV: ${{ secrets.STAGING_COMPOSE_ENV }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$OPERATION" == deploy ]]; then
+            [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{40}$ ]]
+          elif [[ "$OPERATION" == rollback ]]; then
+            [[ -z "$IMAGE_TAG" ]]
+          else
+            exit 2
+          fi
+          [[ "$REMOTE_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$REMOTE_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          REMOTE_PORT="${REMOTE_PORT:-22}"
+          [[ "$REMOTE_PORT" =~ ^[0-9]{1,5}$ ]]
+          (( 10#$REMOTE_PORT >= 1 && 10#$REMOTE_PORT <= 65535 ))
+          [[ -n "$SSH_KEY" && -n "$SSH_KNOWN_HOSTS" && -n "$STAGING_ENV" ]]
+          auth_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$auth_dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$auth_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$auth_dir/known_hosts"
+          ssh_cmd=(ssh -i "$auth_dir/key" -p "$REMOTE_PORT" -o BatchMode=yes
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$auth_dir/known_hosts" -o ConnectTimeout=15
+            "$REMOTE_USER@$REMOTE_HOST")
+          git archive --format=tar HEAD compose.prod.yaml scripts/staging-release.sh |
+            "${ssh_cmd[@]}" 'set -eu; umask 077; mkdir -p "$HOME/rental-staging"; tar -xf - -C "$HOME/rental-staging"'
+          printf '%s\n' "$STAGING_ENV" |
+            "${ssh_cmd[@]}" 'set -eu; umask 077; cd "$HOME/rental-staging"; f=$(mktemp .env.staging.XXXXXX); cat > "$f"; mv -f -- "$f" .env.staging'
+          if [[ "$OPERATION" == deploy ]]; then
+            "${ssh_cmd[@]}" 'cd "$HOME/rental-staging"; bash scripts/staging-release.sh' deploy "$IMAGE_TAG"
+          else
+            "${ssh_cmd[@]}" 'cd "$HOME/rental-staging"; bash scripts/staging-release.sh' rollback
+          fi | tee -a "$GITHUB_STEP_SUMMARY"
