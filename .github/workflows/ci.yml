@@ -155,8 +155,8 @@ jobs:
         run: docker exec "$POSTGRES_CONTAINER" createdb -U rental rental_accounts_test
       - name: Run tests with coverage and PostgreSQL integration
         env:
-          MIGRATIONS_TEST_DATABASE_URL: postgresql://rental:rental_test@127.0.0.1:${{ job.services.migrations-db.ports[5432] }}/rental_migrations_test
-          ACCOUNTS_TEST_DATABASE_URL: postgresql://rental:rental_test@127.0.0.1:${{ job.services.migrations-db.ports[5432] }}/rental_accounts_test
+          MIGRATIONS_TEST_DATABASE_URL: postgresql://rental:rental_test@127.0.0.1:${{ job.services.migrations-db.ports['5432'] }}/rental_migrations_test
+          ACCOUNTS_TEST_DATABASE_URL: postgresql://rental:rental_test@127.0.0.1:${{ job.services.migrations-db.ports['5432'] }}/rental_accounts_test
           RUN_POSTGRES_TESTS: "1"
           RUN_POSTGRES_APP_TESTS: "1"
         run: |
@@ -168,12 +168,15 @@ jobs:
     name: Docker image builds
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: ${{ github.sha }}
-      CONTAINER_NAME: rental-app-ci
+      IMAGE: ghcr.io/xannyy062/rental-app:sha-${{ github.sha }}
+    outputs:
+      archive_sha: ${{ steps.bundle.outputs.archive_sha }}
+      image_id: ${{ steps.bundle.outputs.image_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Validate Compose configuration
         run: docker compose config --quiet
       - name: Validate local versioned API Compose
@@ -186,63 +189,128 @@ jobs:
           version: "0.13.12"
           enable-cache: true
           cache-dependency-glob: uv.lock
+      - name: Build candidate image once
+        run: >-
+          docker build --tag "$IMAGE"
+          --build-arg "APP_VERSION=sha-$GITHUB_SHA"
+          --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          .
+      - name: Measure image size and cache against baseline
+        run: bash scripts/measure-lr06-image.sh "$IMAGE"
+      - name: Check packaged migrations, runtime user and tool absence
+        run: |
+          docker image inspect "$IMAGE" | jq -e --arg version "APP_VERSION=sha-$GITHUB_SHA" '
+            .[0].Config |
+            (.Env | index($version) != null) and
+            (.Healthcheck.Test[0] == "CMD" or .Healthcheck.Test[0] == "CMD-SHELL")'
+          docker run --rm --entrypoint sh "$IMAGE" -ec '
+            test "$(id -u)" = 10001
+            test "$(id -g)" = 10001
+            for tool in uv ruff mypy pytest pip; do
+              if command -v "$tool"; then exit 1; fi
+            done
+            python -c "import importlib.util as u; assert all(u.find_spec(n) is None for n in (\"uv\",\"ruff\",\"mypy\",\"pytest\",\"pip\"))"
+            test -r alembic.ini
+            test -d migrations
+            alembic heads > /tmp/alembic-heads
+            test "$(wc -l < /tmp/alembic-heads)" -eq 1
+            grep -Eq "^[A-Za-z0-9_]+[[:space:]]+\(head\)$" /tmp/alembic-heads
+          '
       - name: Catalog invalidation through the M12 stack
         env:
           RUN_M12_COMPOSE: "1"
+          LR06_TEST_IMAGE: ghcr.io/xannyy062/rental-app:sha-${{ github.sha }}
         run: uv run --locked pytest -q tests/test_m12_compose.py -k catalog
-      - name: Build Docker image
-        run: docker build --tag rental-app:ci --build-arg "APP_VERSION=$APP_VERSION" .
-      - name: Start smoke test container
+      - name: Bundle checked container image
+        id: bundle
         run: |
-          docker run --detach --name "$CONTAINER_NAME" --publish 127.0.0.1::8080 \
-            --env DATABASE_URL=postgresql://demo:demo@localhost:5432/rental_app \
-            --env ENVIRONMENT=test rental-app:ci
-      - name: Verify health and version
-        shell: bash
-        run: |
-          address=$(docker port "$CONTAINER_NAME" 8080/tcp)
-          base_url="http://$address"
-          health_body="$RUNNER_TEMP/rental-health.json"
-          version_body="$RUNNER_TEMP/rental-version.json"
-          ready=false
+          docker save -o "$RUNNER_TEMP/rental-app.tar" "$IMAGE"
+          echo "archive_sha=$(sha256sum "$RUNNER_TEMP/rental-app.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE")" >> "$GITHUB_OUTPUT"
+      - name: Trivy HIGH and CRITICAL gate and before/after counts
+        run: bash scripts/scan-lr06-image.sh "$RUNNER_TEMP/rental-app.tar" rental-app:lr06b-baseline
+      - name: Transfer the checked image for publishing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'xannyy062/Rental_App'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-image-${{ github.sha }}
+          path: ${{ runner.temp }}/rental-app.tar
+          if-no-files-found: error
+          retention-days: 2
 
-          for attempt in {1..15}; do
-            if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER_NAME")" != true ]; then
-              echo "::error::Smoke test container is not running"
+  publish:
+    name: Publish checked GHCR image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'xannyy062/Rental_App'
+    needs: [checks, backend, image]
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-${{ github.sha }}
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    env:
+      PACKAGE: ghcr.io/xannyy062/rental-app
+      IMAGE: ghcr.io/xannyy062/rental-app:sha-${{ github.sha }}
+      EXPECTED_SHA: ${{ needs.image.outputs.archive_sha }}
+      EXPECTED_ID: ${{ needs.image.outputs.image_id }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: checked-image-${{ github.sha }}
+          path: ${{ runner.temp }}/checked-image
+      - name: Verify and publish without rebuilding
+        id: publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/checked-image/rental-app.tar"
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED_SHA" "$archive" | sha256sum --check -
+          docker load -i "$archive"
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$EXPECTED_ID"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+          if manifest="$(docker buildx imagetools inspect "$IMAGE" 2>"$RUNNER_TEMP/manifest-error")"; then
+            echo "SHA tag already exists; compare without overwriting it."
+          else
+            if ! grep -Eiq 'not found|manifest unknown' "$RUNNER_TEMP/manifest-error"; then
+              cat "$RUNNER_TEMP/manifest-error" >&2
               exit 1
             fi
-            if status=$(curl --silent --connect-timeout 1 --max-time 2 \
-                --output "$health_body" --write-out '%{http_code}' "$base_url/health") \
-                && [ "$status" = 200 ]; then
-              ready=true
-              break
-            fi
-            sleep 1
-          done
+            docker push "$IMAGE"
+            manifest="$(docker buildx imagetools inspect "$IMAGE")"
+          fi
+          digest="$(awk '$1 == "Digest:" && !seen++ {print $2}' <<<"$manifest")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker pull "$PACKAGE@$digest"
+          test "$(docker image inspect --format '{{.Id}}' "$PACKAGE@$digest")" = "$EXPECTED_ID"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Image: `%s`\n\nDigest: `%s`\n' "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$ready" != true ]; then
-            echo "::error::Timed out waiting for HTTP 200 from /health"
-            exit 1
-          fi
-          jq -e '. == {"status":"ok"}' "$health_body"
-
-          status=$(curl --silent --show-error --connect-timeout 1 --max-time 2 \
-            --output "$version_body" --write-out '%{http_code}' "$base_url/version")
-          test "$status" = 200
-          jq -e --arg version "$APP_VERSION" \
-            '. == {"version": $version, "environment": "test"}' "$version_body"
-          test "$(docker inspect --format '{{.State.Running}}' "$CONTAINER_NAME")" = true
-      - name: Print container diagnostics
-        if: ${{ failure() }}
+  registry_smoke:
+    name: Run published image on a clean runner
+    needs: [image, publish]
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ubuntu-latest
+    env:
+      DIGEST: ${{ needs.publish.outputs.digest }}
+      EXPECTED_ID: ${{ needs.image.outputs.image_id }}
+      GHCR_TOKEN: ${{ github.token }}
+    steps:
+      - name: Pull and run the verified registry digest
         run: |
-          container_id=$(docker ps --all --quiet --filter "name=^/${CONTAINER_NAME}$")
-          if [ -n "$container_id" ]; then
-            docker logs "$container_id"
-          fi
-      - name: Remove smoke test container
-        if: ${{ always() }}
-        run: |
-          container_id=$(docker ps --all --quiet --filter "name=^/${CONTAINER_NAME}$")
-          if [ -n "$container_id" ]; then
-            docker rm --force "$container_id"
-          fi
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="ghcr.io/xannyy062/rental-app@$DIGEST"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull "$image"
+          test "$(docker image inspect --format '{{.Id}}' "$image")" = "$EXPECTED_ID"
+          docker run --rm --entrypoint alembic "$image" heads
+          docker run --rm --entrypoint python "$image" -c             'import os, sys; from zoneinfo import ZoneInfo; from rental_app.contracts.pdf_render import resolve_font; assert os.environ["APP_VERSION"] == sys.argv[1]; print(ZoneInfo("Asia/Omsk"), resolve_font(None))'             "sha-$GITHUB_SHA"
