@@ -18,6 +18,7 @@ from rental_app.api.problems import ApiProblemError
 from rental_app.bookings.domain.values import RentalType
 from rental_app.bookings.v1_booking import Connections
 from rental_app.catalog.policy import AlreadyDecidedError, ModeratorRequiredError
+from rental_app.catalog.ports import CardVersion, PublicTariffCache
 from rental_app.catalog.postgres import (
     CatalogPostgres,
     MissingListingVersionError,
@@ -111,7 +112,7 @@ class DecisionDetails(DecisionReply):
     reason: str | None
 
 
-def public_listing(row: Record) -> PublicListing:
+def public_listing(row: Record, tariffs: str | None) -> PublicListing:
     return PublicListing.model_validate(
         {
             "id": row["id"],
@@ -122,7 +123,7 @@ def public_listing(row: Record) -> PublicListing:
             "rules": row["rules"],
             "latitude": row["latitude"],
             "longitude": row["longitude"],
-            "tariffs": json.loads(row["tariffs"]) if row["tariffs"] else [],
+            "tariffs": json.loads(tariffs) if tariffs else [],
         }
     )
 
@@ -137,7 +138,10 @@ def validate_range(start: date | None, end: date | None) -> None:
 
 
 def create_catalog_router(
-    get_account_service: Callable[[], AccountService], connections: Connections, secret: str
+    get_account_service: Callable[[], AccountService],
+    connections: Connections,
+    secret: str,
+    tariff_cache: PublicTariffCache | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/v1", tags=["catalog"])
     cursors = Cursors(secret)
@@ -206,16 +210,38 @@ def create_catalog_router(
         position = None if cursor is None else cursors.read(scope, cursor)
         try:
             async with connections() as connection:
-                rows = await CatalogPostgres(connection).find(search, position, limit + 1)
-        except (PostgresError, InterfaceError, OSError):
+                catalog = CatalogPostgres(connection)
+                rows = await catalog.find(
+                    search, position, limit + 1, include_tariffs=tariff_cache is None
+                )
+                page = rows[:limit]
+                if tariff_cache is None:
+                    items = [public_listing(row, row["tariffs"]) for row in page]
+                else:
+                    cards: list[CardVersion] = [(row["id"], row["version_id"]) for row in page]
+                    cached = await tariff_cache.get_many(cards)
+                    known = {} if cached is None else cached
+                    missing = [card for card in cards if card not in known]
+                    loaded = (
+                        await catalog.version_tariffs([version for _, version in missing])
+                        if missing
+                        else {}
+                    )
+                    fresh = {card: loaded.get(card[1], "[]") for card in missing}
+                    items = [
+                        public_listing(row, known.get(card) or fresh[card])
+                        for row, card in zip(page, cards, strict=True)
+                    ]
+                    if cached is not None:
+                        await tariff_cache.put_many(fresh)
+        except (PostgresError, InterfaceError, OSError, TimeoutError):
             raise ApiProblemError("unavailable") from None
-        page = rows[:limit]
         following = (
             cursors.issue(scope, page[-1]["created_at"], page[-1]["id"])
             if len(rows) > limit
             else None
         )
-        return CatalogPage(items=[public_listing(row) for row in page], next_cursor=following)
+        return CatalogPage(items=items, next_cursor=following)
 
     @router.get("/listings/{id}")
     async def get_listing(id: UUID) -> PublicListingDetails:
@@ -227,7 +253,7 @@ def create_catalog_router(
         if row is None:
             raise ApiProblemError("not-found")
         return PublicListingDetails(
-            **public_listing(row).model_dump(),
+            **public_listing(row, row["tariffs"]).model_dump(),
             photo_ids=row["photo_ids"],
             amenity_codes=row["amenity_codes"],
         )

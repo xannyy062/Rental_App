@@ -27,9 +27,7 @@ PUBLIC_TARIFFS = """
     )
     FROM rental_tariffs WHERE listing_version_id = current.version_id
 """
-PUBLIC_CATALOG = f"""
-    WITH current AS ({CURRENT_LISTING})
-    SELECT current.*, ({PUBLIC_TARIFFS}) AS tariffs FROM current
+PUBLIC_CATALOG_FILTER = """
     WHERE ($1::text IS NULL OR lower(district) = lower($1))
         AND ($2::integer IS NULL OR rooms = $2)
         AND EXISTS (
@@ -62,6 +60,25 @@ PUBLIC_CATALOG = f"""
         ) >= $11)
         AND ($8::timestamptz IS NULL OR (created_at, id) < ($8, $9))
     ORDER BY created_at DESC, id DESC LIMIT $12
+"""
+# Same PostgreSQL eligibility and cursor; only the immutable projection is deferred.
+PUBLIC_CANDIDATES = f"""
+    WITH current AS ({CURRENT_LISTING}) SELECT current.* FROM current
+    {PUBLIC_CATALOG_FILTER}
+"""
+PUBLIC_CATALOG = f"""
+    WITH current AS ({CURRENT_LISTING})
+    SELECT current.*, ({PUBLIC_TARIFFS}) AS tariffs FROM current
+    {PUBLIC_CATALOG_FILTER}
+"""
+VERSION_TARIFFS = """
+    SELECT listing_version_id,
+           jsonb_agg(
+               jsonb_build_object('type', rental_type, 'rate', rate::text, 'currency', currency)
+               ORDER BY rental_type
+           ) AS tariffs
+    FROM rental_tariffs WHERE listing_version_id = ANY($1::uuid[])
+    GROUP BY listing_version_id
 """
 PUBLIC_DETAILS = f"""
     WITH current AS ({CURRENT_LISTING})
@@ -176,11 +193,16 @@ class CatalogPostgres:
         self.connection = connection
 
     async def find(
-        self, search: Search, cursor: tuple[datetime, UUID] | None, limit: int
+        self,
+        search: Search,
+        cursor: tuple[datetime, UUID] | None,
+        limit: int,
+        *,
+        include_tariffs: bool = True,
     ) -> list[Record]:
         stamp, identifier = (None, None) if cursor is None else cursor
         return await self.connection.fetch(
-            PUBLIC_CATALOG,
+            PUBLIC_CATALOG if include_tariffs else PUBLIC_CANDIDATES,
             search.district,
             search.rooms,
             search.rental_type,
@@ -194,6 +216,10 @@ class CatalogPostgres:
             search.minimum_rating,
             limit,
         )
+
+    async def version_tariffs(self, versions: list[UUID]) -> dict[UUID, str]:
+        rows = await self.connection.fetch(VERSION_TARIFFS, versions)
+        return {row["listing_version_id"]: row["tariffs"] for row in rows}
 
     async def public(self, identifier: UUID) -> Record | None:
         return await self.connection.fetchrow(PUBLIC_DETAILS, identifier)

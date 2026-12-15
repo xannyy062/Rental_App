@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, PostgresDsn, SecretStr, field_validator
+from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     booking_store: Literal["memory", "postgres"] = "memory"
     app_version: str = "0.0.0-dev"
     jwt_signing_secret: SecretStr | None = None
+    catalog_valkey_url: RedisDsn | None = None
+    catalog_cache_ttl_seconds: Annotated[int, Field(ge=1, le=60)] = 5
     local_pdf_worker_enabled: bool = False
     local_pdf_font_path: Path | None = None
     local_demo_code_spool: Path | None = None

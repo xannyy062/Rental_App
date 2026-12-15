@@ -35,6 +35,7 @@ from rental_app.bookings.bootstrap import create_booking_service, run_postgres_b
 from rental_app.bookings.domain.models import Booking
 from rental_app.bookings.lifecycle import run_lifecycle
 from rental_app.bookings.services.booking_service import BookingService
+from rental_app.catalog.valkey import ValkeyTariffCache
 from rental_app.config import Settings, get_settings
 from rental_app.contracts.code_delivery import run_code_delivery
 from rental_app.contracts.pdf_jobs import run_worker
@@ -60,6 +61,13 @@ def create_app(
     )
     pool: asyncpg.Pool | None = None
     accounts: AccountService | None = None
+    tariff_cache = (
+        None
+        if resolved_settings.catalog_valkey_url is None
+        else ValkeyTariffCache(
+            str(resolved_settings.catalog_valkey_url), resolved_settings.catalog_cache_ttl_seconds
+        )
+    )
 
     @asynccontextmanager
     async def connections() -> AsyncIterator[asyncpg.Connection]:
@@ -89,6 +97,8 @@ def create_app(
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         nonlocal pool, accounts
         async with AsyncExitStack() as stack:
+            if tariff_cache is not None:
+                stack.push_async_callback(tariff_cache.close)
             if use_postgres or signing_secret is not None:
                 # asyncpg accepts the native PostgreSQL URI without a driver suffix.
                 dsn = "postgresql://" + str(resolved_settings.database_url).split("://", 1)[1]
@@ -217,7 +227,9 @@ def create_app(
             )
         )
         app.include_router(
-            create_catalog_router(account_service, connections, signing_secret.get_secret_value())
+            create_catalog_router(
+                account_service, connections, signing_secret.get_secret_value(), tariff_cache
+            )
         )
         app.include_router(
             create_owner_listings_router(
