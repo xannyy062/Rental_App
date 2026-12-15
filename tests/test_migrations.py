@@ -44,6 +44,8 @@ TABLES = {
     "conversations",
     "conversation_messages",
     "in_app_notifications",
+    "outbox_events",
+    "booking_mail_deliveries",
 }
 
 
