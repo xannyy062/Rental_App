@@ -1266,3 +1266,151 @@ def test_public_review_rating_is_computed_from_completed_bookings(
     assert (
         client.get(f"/v1/accounts/{other_id}/reviews", params={"cursor": cursor}).status_code == 422
     )
+
+
+@pytest.mark.parametrize("configured", [True, False], ids=["valkey", "valkey-unreachable"])
+def test_catalog_cache_does_not_decide_public_visibility_or_dates(
+    accounts_client: tuple[str, TestClient], configured: bool
+) -> None:
+    from time import monotonic, sleep
+    from urllib.parse import urlsplit
+    from uuid import UUID
+
+    from redis import Redis
+
+    from rental_app.catalog.valkey import ValkeyTariffCache
+
+    dsn, _ = accounts_client
+    listing = UUID("00000000-0000-4000-8000-000000000101")
+    first = UUID("00000000-0000-4000-8000-000000000301")
+    next_version = uuid4()
+    key = f"rental:public-tariffs:v1:{listing}:{first}"
+    status = os.getenv("VALKEY_TEST_URL")
+    if configured and not status:
+        pytest.skip("Set VALKEY_TEST_URL to a disposable local Valkey database 15")
+    target = urlsplit(status or "redis://127.0.0.1:1/15")
+    assert target.hostname in {"127.0.0.1", "localhost"} and target.path == "/15"
+    url = status if configured else "redis://127.0.0.1:1/15"
+
+    async def execute(statement: str, *args: object) -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(statement, *args)
+        finally:
+            await connection.close()
+
+    async def invalidate() -> bool:
+        assert url is not None
+        adapter = ValkeyTariffCache(url, 5)
+        try:
+            return await adapter.invalidate([(listing, first)])
+        finally:
+            await adapter.close()
+
+    asyncio.run(execute((ROOT / "scripts" / "seed-lr04-demo.sql").read_text(encoding="utf-8")))
+    start = datetime.now(UTC).date() + timedelta(days=14)
+    end = start + timedelta(days=2)
+    dates = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+    query = {**dates, "limit": 1}
+    app = create_app(
+        Settings(database_url=dsn, jwt_signing_secret=SIGNING_SECRET, catalog_valkey_url=url)
+    )
+    with TestClient(app, base_url=ORIGIN) as client:
+        read = client.get("/v1/listings", params=query)
+        assert read.status_code == 200, read.text
+        verify_contract("/v1/listings", "GET", read)
+        original = read.json()["items"][0]
+        assert original["id"] == str(listing)
+        assert original["tariffs"] == [
+            {"type": "daily", "rate": "2500.50", "currency": "RUB"},
+            {"type": "monthly", "rate": "30000.00", "currency": "RUB"},
+        ]
+        assert (
+            client.get(
+                "/v1/listings", params={"rental_type": "daily", "max_rate": "2500.49"}
+            ).json()["items"]
+            == []
+        )
+        assert "private_address" not in original and "apt" not in original["address"]
+
+        if not configured:
+            assert client.get("/v1/listings", params=query).json() == read.json()
+            assert not asyncio.run(invalidate())
+            return
+
+        assert url is not None
+        with Redis.from_url(url, decode_responses=True) as valkey:
+            payload = valkey.get(key)
+            assert payload is not None and "address" not in payload and "2500.50" in payload
+            assert 0 < valkey.pttl(key) <= 5000
+            before = valkey.info("stats")["keyspace_hits"]
+            assert client.get("/v1/listings", params=query).json() == read.json()
+            assert valkey.info("stats")["keyspace_hits"] > before
+
+            valkey.set(key, '{"private_address":"do not serve"}', ex=5)
+            assert client.get("/v1/listings", params=query).json() == read.json()
+            assert valkey.get(key) == payload
+            assert valkey.pexpire(key, 1)
+            deadline = monotonic() + 1
+            while valkey.exists(key) and monotonic() < deadline:
+                sleep(0.005)
+            assert not valkey.exists(key)
+            assert client.get("/v1/listings", params=query).json() == read.json()
+            assert valkey.exists(key)
+
+            assert asyncio.run(invalidate())
+            assert not valkey.exists(key)
+            assert client.get("/v1/listings", params=query).json() == read.json()
+            assert valkey.exists(key)
+
+            # The stale cache exists, but an account/moderation hide takes effect in PostgreSQL.
+            asyncio.run(execute("UPDATE listings SET account_hidden = true WHERE id = $1", listing))
+            assert client.get("/v1/listings", params=query).json()["items"] == []
+            assert valkey.exists(key)
+            asyncio.run(
+                execute("UPDATE listings SET account_hidden = false WHERE id = $1", listing)
+            )
+
+            # A real booking writes a PostgreSQL block; it must affect the very next query.
+            assert client.post("/v1/accounts", json=REGISTRATION).status_code == 201
+            token = client.post(
+                "/v1/auth/token",
+                json={"email": REGISTRATION["email"], "password": REGISTRATION["password"]},
+            ).json()["access_token"]
+            booking = client.post(
+                "/v1/bookings",
+                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": "cached-calendar"},
+                json={"listing_id": str(listing), "rental_type": "daily", **dates},
+            )
+            assert booking.status_code == 201, booking.text
+            assert client.get("/v1/listings", params=query).json()["items"] == []
+
+            # Independently revised, approved data must use the new key even if the old key exists.
+            asyncio.run(
+                execute(
+                    """
+                    INSERT INTO listing_versions (
+                        id, listing_id, version_number, moderation_status, public_address,
+                        private_address, district, rooms, description, rules
+                    ) SELECT $1, listing_id, 2, 'APPROVED', public_address,
+                             private_address, district, rooms, description, rules
+                      FROM listing_versions WHERE id = $2
+                    """,
+                    next_version,
+                    first,
+                )
+            )
+            asyncio.run(
+                execute(
+                    """
+                    INSERT INTO rental_tariffs (id, listing_version_id, rental_type, rate, currency)
+                    VALUES (gen_random_uuid(), $1, 'daily', 3333.00, 'RUB')
+                    """,
+                    next_version,
+                )
+            )
+            visible = client.get("/v1/listings").json()["items"]
+            assert visible[0]["tariffs"] == [
+                {"type": "daily", "rate": "3333.00", "currency": "RUB"}
+            ]
+            assert valkey.exists(f"rental:public-tariffs:v1:{listing}:{next_version}")
