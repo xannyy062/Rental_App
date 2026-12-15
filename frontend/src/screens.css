@@ -1,0 +1,114 @@
+:root { color: #191a1c; --blue: #26272a; --muted: #64666a; --line: #dedfe1; --lime: #d0f032 }
+body { background: #fff }
+body, main, main * { overflow-wrap: anywhere }
+main:focus { outline: none }
+nav { position: relative; gap: 20px }
+a { color: inherit; text-underline-offset: 4px }
+nav a, article a, .action, a.primary { text-decoration: none }
+a:hover { text-decoration: underline }
+.city, .actions, .thumbs, .action, a.primary { display: flex; align-items: center; gap: 10px }
+.city { border-left: 1px solid var(--line); padding-left: 20px; white-space: nowrap }
+.spacer { flex: 1 }
+.dropdown {
+    position: absolute; z-index: 1200; right: 0; top: 90%; min-width: 230px; padding: 8px;
+    background: white; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 18px #1111;
+    max-height: 76dvh; overflow-y: auto;
+}
+.dropdown a { display: block; padding: 12px }
+#catalog-search { min-width: 0 }
+.search { max-width: 100% }
+button, .action, a.primary, input, select, textarea { border-radius: 9px }
+.action, a.primary {
+    padding: 11px 16px; font-size: 15px; font-weight: 700; justify-content: center;
+    border: 1px solid var(--line); min-height: 46px; text-align: center;
+}
+button { white-space: normal }
+button:hover, button.active, .dropdown a:hover, .action:hover, .search:hover .search-icon {
+    background: #f3f4f5; color: #141414; border-color: #888;
+}
+button.active, button:active { background: #e6e7ea }
+.search-icon, button.map-button { background: #eff0f2; color: #141414 }
+button.map-button:hover { background: #e4e6e9 }
+button.map-button:active { background: #d7d9de }
+button.map-button:focus-visible { outline: 3px solid #222 }
+.primary, a.primary { background: var(--lime); color: #101010; border: 0; font-weight: 800 }
+.primary:hover { color: black; background: #c1e11d }
+button:disabled { background: #eceef0; color: #686a6e; cursor: not-allowed }
+button, a, input, select, textarea { touch-action: manipulation }
+input, textarea, select { background: white }
+textarea { padding: 10px; min-height: 96px; border: 1px solid var(--line); font: inherit; resize: vertical }
+article { position: relative }
+article h2 a::after { position: absolute; inset: 0; content: '' }
+article:focus-within { outline: 2px solid #222; outline-offset: 4px }
+.photo, article { border-radius: 12px }
+.stack, .panel, .record, .booking-bar { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-content: start }
+.narrow { max-width: 520px; margin: 20px auto }
+.workspace { max-width: 920px; margin: auto }
+.panel { padding: 22px; border: 1px solid var(--line); border-radius: 12px }
+.record { padding: 18px 0; border-top: 1px solid var(--line); gap: 10px }
+.actions { flex-wrap: wrap }
+.actions > * { max-width: 100% }
+main .row { flex-wrap: wrap }
+small, .muted { color: var(--muted); font-size: 14px }
+p { white-space: pre-line }
+[role=alert] { color: #9c2823 }
+summary { cursor: pointer; font-weight: 700; padding-block: 12px }
+.housing {
+    display: grid; gap: 22px 24px; align-items: start;
+    grid-template-columns: minmax(0, 1fr) auto minmax(330px, 32%);
+    grid-template-areas: "title map reserve" "images images reserve" "description description reserve";
+}
+.summary { grid-area: title }
+.summary p { margin-top: 6px; font-size: 18px }
+.place { grid-area: map; align-self: end }
+.gallery { grid-area: images }
+.gallery > img { display: block; aspect-ratio: 1.94; width: 100%; object-fit: cover; border-radius: 12px }
+.thumbs { margin-top: 12px; flex-wrap: wrap }
+.thumbs button { width: calc(25% - 8px); padding: 0; border: 2px solid transparent; overflow: hidden }
+.thumbs button[aria-pressed=true] { border-color: #151515 }
+.thumbs img { width: 100%; aspect-ratio: 1.9; object-fit: cover }
+.reservation { grid-area: reserve; position: sticky; top: 16px }
+.reservation h2 { font-size: 28px }
+.reservation label { display: flex; align-items: center; gap: 12px; font-size: 16px }
+.reservation label input { margin-left: auto; width: 70% }
+.nights { padding-block: 14px; border-block: 1px solid var(--line) }
+.booking-bar { font-size: 21px }
+.booking-bar .primary { min-height: 60px; font-size: 20px }
+.description { grid-area: description }
+@media (max-width: 900px) {
+    .city { display: none }
+    .housing {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "title" "images" "map" "reserve" "description"; gap: 14px;
+        padding-bottom: 90px;
+    }
+    .reservation { position: static; padding: 0; border: 0; gap: 10px }
+    .reservation h2 { font-size: 19px }
+    .booking-bar {
+        position: fixed; bottom: 0; inset-inline: 0; background: white; padding: 12px 16px;
+        padding-bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 1100;
+        border-top: 1px solid var(--line); grid-template-columns: 1fr 1.5fr; align-items: center;
+    }
+    .booking-bar span { display: none }
+    .booking-bar .primary { font-size: 16px; min-height: 50px; padding: 0 10px }
+    html:has(.booking-bar) { scroll-padding-bottom: 100px }
+}
+@media (max-width: 620px) {
+    nav { gap: 6px; min-height: 62px }
+    nav .plain { padding: 0 6px }
+    .city { display: flex; font-size: 14px; padding-left: 10px }
+    nav:has(.search) .city { display: none }
+    .search { white-space: nowrap }
+    .search span.desktop + span.mobile { border: 0 }
+    main { padding-top: 19px }
+    .toolbar { margin: 14px 0 16px }
+    .summary p { font-size: 15px }
+    .panel:not(.reservation) { padding: 14px }
+    .stack { gap: 14px }
+    .booking-bar { font-size: 18px; gap: 8px }
+}
+.messages { display: grid; gap: 10px; align-items: start; grid-template-columns: minmax(0, 1fr) }
+.message { background: #f3f4f5; padding: 10px 14px; max-width: 84%; justify-self: start; border-radius: 12px }
+.message.own { justify-self: end; border: 1px solid var(--line); background: white }
+.panel label { display: grid; gap: 6px }
+.panel.reservation label { display: flex }

@@ -1,8 +1,50 @@
-import { createApp } from 'vue'
+import { createApp, nextTick } from 'vue'
 import { createPinia } from 'pinia'
+import { createRouter, createWebHistory } from 'vue-router'
 import PrimeVue from 'primevue/config'
 import '@fontsource-variable/manrope'
 import './style.css'
-import CatalogApp from './CatalogApp.vue'
+import './screens.css'
+import RentalApp from './RentalApp.vue'
+import TaskState from './TaskState.vue'
+import { account, restore } from './api'
 
-createApp(CatalogApp).use(createPinia()).use(PrimeVue, { unstyled: true }).mount('#app')
+const pages = import.meta.glob(['./*Page.vue', './CatalogApp.vue', './ListingEditor.vue'])
+const routes = [
+    ['/', 'CatalogApp', 'Жильё в Омске', 'public'],
+    ['/housing/:id', 'AccommodationPage', 'Объявление', 'public'],
+    ['/login', 'ProfilePage', 'Вход', 'public'],
+    ['/register', 'ProfilePage', 'Регистрация', 'public'],
+    ['/profile', 'ProfilePage', 'Профиль'],
+    ['/bookings', 'RecordsPage', 'Мои брони'],
+    ['/bookings/:id', 'BookingPage', 'Бронь'],
+    ['/owner', 'RecordsPage', 'Моё жильё', 'active'],
+    ['/owner/new', 'ListingEditor', 'Новое объявление', 'active'],
+    ['/owner/:id', 'ListingEditor', 'Редактирование', 'active'],
+    ['/moderation', 'ModerationPage', 'Модерация', 'moderator'],
+    ['/chat', 'RecordsPage', 'Сообщения'],
+    ['/chat/:id', 'ChatPage', 'Переписка'],
+    ['/notifications', 'RecordsPage', 'Уведомления'],
+    ['/complaints', 'RecordsPage', 'Мои жалобы'],
+    ['/complaints/:type/:id', 'ComplaintPage', 'Подать жалобу'],
+].map(([path, name, title, access]) => ({
+    path, component: pages[`./${name}.vue`], meta: { title, access },
+}))
+const router = createRouter({
+    history: createWebHistory(),
+    routes: [...routes, { path: '/:pathMatch(.*)*', redirect: '/' }],
+    scrollBehavior: (to, from, saved) => saved || { top: 0 },
+})
+router.beforeEach(to => {
+    const user = account.value
+    if (to.meta.access !== 'public' && !user) return { path: '/login', query: { next: to.fullPath } }
+    if (to.meta.access === 'moderator' && !user.is_moderator) return '/profile'
+    if (['moderator', 'active'].includes(to.meta.access) && user.status !== 'ACTIVE') return '/profile'
+})
+router.afterEach(async to => {
+    document.title = to.meta.title + ' — Rental App'
+    await nextTick()
+    document.querySelector('main')?.focus({ preventScroll: true })
+})
+restore().then(() => createApp(RentalApp).component('TaskState', TaskState)
+    .use(createPinia()).use(router).use(PrimeVue, { unstyled: true }).mount('#app'))
