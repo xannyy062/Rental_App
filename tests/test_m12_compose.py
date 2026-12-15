@@ -31,7 +31,8 @@ def eventually[T](read: Callable[[], T], ready: Callable[[T], bool], seconds: in
 
 
 @pytest.mark.e2e
-def test_m12_durable_notifications(tmp_path: Path) -> None:
+@pytest.mark.parametrize("long_outage", [False, True], ids=["smoke", "nfr02"])
+def test_m12_durable_notifications(tmp_path: Path, long_outage: bool) -> None:
     if os.getenv("RUN_M12_COMPOSE") != "1":
         pytest.skip("Set RUN_M12_COMPOSE=1 for an isolated real Compose project")
     project = f"rental-m12-test-{uuid4().hex[:8]}"
@@ -39,7 +40,12 @@ def test_m12_durable_notifications(tmp_path: Path) -> None:
     override.write_text(
         'services:\n  api:\n    ports: !override ["127.0.0.1::8080"]\n', encoding="utf-8"
     )
+    if long_outage and os.getenv("RUN_M12_NFR02") != "1":
+        pytest.skip("Set RUN_M12_NFR02=1 for the real ten-minute SMTP outage")
     env = {**os.environ, "JWT_SIGNING_SECRET": token_urlsafe(48)}
+    env.pop("SMTP_MAX_ATTEMPTS", None)
+    if not long_outage:
+        env["SMTP_MAX_ATTEMPTS"] = "4"
 
     def compose(*args: str, stdin: str | None = None) -> str:
         result = subprocess.run(
@@ -92,7 +98,7 @@ def test_m12_durable_notifications(tmp_path: Path) -> None:
         compose("up", "-d", "--wait", "db")
         compose("build", "api", "worker")
         compose("run", "-T", "--rm", "--no-deps", "api", "alembic", "upgrade", "head")
-        assert sql("SELECT version_num FROM alembic_version") == "0020"
+        assert sql("SELECT version_num FROM alembic_version") == "0021"
         for seed in ("seed-lr04-demo.sql", "seed-lr04-v1-catalog.sql"):
             compose(
                 "exec",
@@ -143,6 +149,59 @@ def test_m12_durable_notifications(tmp_path: Path) -> None:
                 return response.headers["Location"]
 
             assert api.get("/health").status_code == 200
+            if long_outage:
+                compose("up", "-d", "--wait", "rabbitmq", "mailpit")
+                compose("stop", "mailpit")
+                outage_started = time.monotonic()
+                for i in range(10):
+                    booking = book(7 + 3 * i)
+                    assert api.post(f"{booking}/confirmation", headers=owner).status_code == 201
+                    response = api.post(
+                        f"{booking}/cancellation",
+                        headers=owner,
+                        json={"reason": "Synthetic NFR-02 test"},
+                    )
+                    assert response.status_code == 201
+                eventually(
+                    lambda: sql(
+                        "SELECT count(*) FROM booking_mail_deliveries WHERE status='PENDING'"
+                    ),
+                    lambda count: count == "20",
+                )
+                time.sleep(max(0, 600 - (time.monotonic() - outage_started)))
+                outage_seconds = time.monotonic() - outage_started
+                assert int(sql("SELECT max(attempts) FROM booking_mail_deliveries")) > 0
+                assert (
+                    sql("SELECT count(*) FROM outbox_events WHERE published_at IS NOT NULL") == "20"
+                )
+                assert (
+                    sql("SELECT count(*) FROM in_app_notifications WHERE event_id IS NOT NULL")
+                    == "20"
+                )
+                assert (
+                    sql("SELECT count(*) FROM booking_mail_deliveries WHERE status='PENDING'")
+                    == "20"
+                )
+                restore_started = time.monotonic()
+                compose("up", "-d", "--wait", "mailpit")
+                eventually(
+                    lambda: sql("SELECT count(*) FROM booking_mail_deliveries WHERE status='DONE'"),
+                    lambda count: count == "20",
+                    seconds=90,
+                )
+                with httpx.Client(
+                    base_url=url("mailpit", "8025"), trust_env=False, timeout=10
+                ) as mailbox:
+                    response = mailbox.get("/api/v1/messages")
+                    response.raise_for_status()
+                    assert response.json()["total"] == 20
+                restored_in = time.monotonic() - restore_started
+                assert sql("SELECT count(*) FROM booking_mail_deliveries") == "20"
+                print(
+                    f"NFR-02: {outage_seconds:.1f} s without SMTP; 20 transitions; "
+                    f"20 distinct delivery rows and 20 messages after {restored_in:.1f} s"
+                )
+                return
             first = book(7)
             assert api.post(f"{first}/confirmation", headers=owner).status_code == 201
             eventually(

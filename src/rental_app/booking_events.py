@@ -1,17 +1,28 @@
 """Versioned booking facts and their transactional outbox."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from asyncpg import Connection
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, StringConstraints, ValidationError
 
 EventType = Literal["BookingConfirmed", "BookingWithdrawn"]
 EXCHANGE = "booking.events"
 ROUTING = {"BookingConfirmed": "booking.confirmed", "BookingWithdrawn": "booking.withdrawn"}
 NOTIFICATIONS = "booking.notifications.v1"
 PDF = "booking.pdf.v1"
+
+
+class UnknownEvent(BaseModel):
+    """Common V1 envelope without assumptions about an unrecognized payload."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    schema_version: Literal[1]
+    event_id: UUID
+    event_type: Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")]
+    occurred_at: AwareDatetime
 
 
 class BookingEvent(BaseModel):
@@ -53,8 +64,15 @@ async def enqueue_booking_event(
     )
 
 
-def decode_event(body: bytes, message_id: str | None, routing_key: str) -> BookingEvent | None:
+def decode_event(
+    body: bytes, message_id: str | None, routing_key: str
+) -> BookingEvent | UnknownEvent | None:
     try:
+        envelope = UnknownEvent.model_validate_json(body, strict=True)
+        if message_id != str(envelope.event_id) or not routing_key:
+            return None
+        if envelope.event_type not in ROUTING:
+            return envelope
         event = BookingEvent.model_validate_json(body, strict=True)
     except ValidationError:
         return None

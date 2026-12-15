@@ -5,6 +5,7 @@ import pytest
 
 from rental_app.booking_events import BookingEvent, decode_event
 from rental_app.booking_mail import retry_delay
+from rental_app.config import MAX_SMTP_ATTEMPTS
 
 
 @pytest.fixture
@@ -39,4 +40,9 @@ def test_invalid_event_does_not_enter_the_ledger(event: BookingEvent) -> None:
 
 @pytest.mark.parametrize("attempt", [1, 2, 3, 4])
 def test_retry_delay_is_bounded(attempt: int) -> None:
-    assert 0.5 <= retry_delay(attempt) <= min(60, 5 * 2 ** (attempt - 1))
+    cap = min(60, 5 * 2 ** (attempt - 1))
+    assert cap / 2 <= retry_delay(attempt) <= cap
+
+
+def test_default_smtp_budget_survives_ten_minutes_under_minimum_jitter() -> None:
+    assert sum(min(60, 5 * 2**index) / 2 for index in range(MAX_SMTP_ATTEMPTS - 1)) > 600

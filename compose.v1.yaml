@@ -38,7 +38,7 @@ services:
       RABBITMQ_URL: amqp://rental:rental_demo@rabbitmq:5672/
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
-      SMTP_MAX_ATTEMPTS: "${SMTP_MAX_ATTEMPTS:-4}"
+      SMTP_MAX_ATTEMPTS: "${SMTP_MAX_ATTEMPTS:-32}"
     restart: unless-stopped
     depends_on:
       db:
@@ -65,6 +65,12 @@ services:
     image: axllent/mailpit:v1.27.0
     ports:
       - "127.0.0.1::8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 2s
 
   db:
     extends:

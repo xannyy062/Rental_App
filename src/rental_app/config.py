@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import Field, PostgresDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+MAX_SMTP_ATTEMPTS = 32
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -25,7 +27,7 @@ class Settings(BaseSettings):
     rabbitmq_url: SecretStr | None = None
     smtp_host: str = "mailpit"
     smtp_port: Annotated[int, Field(ge=1, le=65535)] = 1025
-    smtp_max_attempts: Annotated[int, Field(ge=1, le=4)] = 4
+    smtp_max_attempts: Annotated[int, Field(ge=1, le=MAX_SMTP_ATTEMPTS)] = MAX_SMTP_ATTEMPTS
     local_pdf_worker_enabled: bool = False
     local_pdf_font_path: Path | None = None
     local_demo_code_spool: Path | None = None

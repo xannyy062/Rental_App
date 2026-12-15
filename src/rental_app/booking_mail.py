@@ -11,6 +11,7 @@ from asyncpg import Connection, InterfaceError, PostgresError, Record
 
 from rental_app.booking_events import BookingEvent, known_event
 from rental_app.bookings.v1_booking import Connections
+from rental_app.config import MAX_SMTP_ATTEMPTS
 
 logger = structlog.get_logger()
 LEASE_SECONDS = 45
@@ -75,7 +76,8 @@ async def register_event(db: Connection, event: BookingEvent) -> bool:
 
 
 def retry_delay(attempt: int) -> float:
-    return random.uniform(0.5, min(60, 5 * 2 ** (attempt - 1)))
+    cap = min(60, 5 * 2 ** (attempt - 1))
+    return random.uniform(cap / 2, cap)
 
 
 def make_message(job: Record) -> EmailMessage:
@@ -103,7 +105,7 @@ def send_mail(job: Record, host: str, port: int) -> None:
 
 
 async def deliver_one(
-    connections: Connections, host: str, port: int, max_attempts: int = 4
+    connections: Connections, host: str, port: int, max_attempts: int = MAX_SMTP_ATTEMPTS
 ) -> bool:
     token = uuid4()
     async with connections() as db:

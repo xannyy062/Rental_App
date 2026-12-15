@@ -19,6 +19,7 @@ from rental_app.booking_events import (
     PDF,
     ROUTING,
     BookingEvent,
+    UnknownEvent,
     decode_event,
     known_event,
 )
@@ -149,6 +150,10 @@ async def consume_one(
     if message is None:
         return False
     event = decode_event(message.body, message.message_id, message.routing_key or "")
+    if isinstance(event, UnknownEvent):
+        logger.info("booking_event_skipped", event_id=str(event.event_id))
+        await message.ack()
+        return True
     accepted = False
     if event is not None:
         async with connections() as db:

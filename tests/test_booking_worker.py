@@ -1,8 +1,10 @@
 """Worker, AMQP and SMTP adapter behavior at their external boundaries."""
 
 import asyncio
+import json
 import smtplib
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -55,6 +57,46 @@ async def test_publish_requires_confirm_and_declares_independent_durable_queues(
     exchange.publish.return_value = Basic.Nack(delivery_tag=2)
     with pytest.raises(RuntimeError, match="did not confirm"):
         await booking_broker.publish(exchange, "booking.confirmed", b"{}", event_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("corrupted", [False, True])
+async def test_unknown_event_is_acked_but_a_damaged_envelope_goes_to_dlq(
+    monkeypatch: pytest.MonkeyPatch, corrupted: bool
+) -> None:
+    event_id = str(uuid4())
+    payload = {
+        "schema_version": 1,
+        "event_id": event_id,
+        "event_type": "BookingExtended",
+        "occurred_at": "not-a-timestamp" if corrupted else datetime.now(UTC).isoformat(),
+    }
+    message = SimpleNamespace(
+        body=json.dumps(payload).encode(),
+        message_id=event_id,
+        routing_key="booking.extended",
+        ack=AsyncMock(),
+    )
+    queue = SimpleNamespace(name=NOTIFICATIONS, get=AsyncMock(return_value=message))
+    channel = SimpleNamespace(default_exchange=AsyncMock())
+    connections = MagicMock()
+    dead = AsyncMock()
+    monkeypatch.setattr(booking_broker, "dead_letter", dead)
+    wake = asyncio.Event()
+    assert await booking_broker.consume_one(connections, channel, queue, wake)
+    message.ack.assert_awaited_once()
+    connections.assert_not_called()
+    assert not wake.is_set()
+    if corrupted:
+        dead.assert_awaited_once_with(
+            channel.default_exchange,
+            NOTIFICATIONS,
+            "INVALID_OR_UNKNOWN_EVENT",
+            event_id,
+            event_type=None,
+        )
+    else:
+        dead.assert_not_awaited()
 
 
 @pytest.mark.asyncio
