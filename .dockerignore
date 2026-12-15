@@ -5,6 +5,11 @@
 !pyproject.toml
 !uv.lock
 !LICENSE
+!alembic.ini
+!migrations/
+!migrations/**
+!third_party/
+!third_party/dejavu-LICENSE
 !src/
 !src/**
 
