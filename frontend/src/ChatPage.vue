@@ -1,4 +1,6 @@
 <script setup>
+import { useCatalog } from './catalog'
+const catalog = useCatalog()
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { account, post, request } from './api'
@@ -41,7 +43,7 @@ function send() {
         <RouterLink to="/chat">Все сообщения</RouterLink>
         <h1>Переписка</h1>
         <div v-if="thread" class="actions">
-            <RouterLink :to="'/housing/' + thread.listing_id">Объявление</RouterLink>
+            <RouterLink :to="catalog.housing(thread.listing_id)">Объявление</RouterLink>
             <RouterLink :to="'/complaints/account/' + other">Пожаловаться на собеседника</RouterLink>
         </div>
         <TaskState :busy="busy" :error="error || sending.error.value" :empty="!rows.length" />

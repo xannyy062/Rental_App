@@ -13,6 +13,8 @@ const path = 'listings/' + id + '/versions'
 const history = id ? usePage('accounts/me/listings/' + id + '/versions') : null
 const { busy, error, run } = useTask()
 const ready = ref(false)
+const preview = ref(null)
+const previewing = ref(false)
 const version = ref('')
 const address = reactive({ city: 'Омск', street: '', building: '', apartment: '' })
 const data = reactive({ district: '', rooms: 1, description: '', rules: '', latitude: null, longitude: null,
@@ -149,6 +151,23 @@ function submit() {
                     <button type="button" @click="data.photo_ids.splice(n, 1)">Убрать фото</button>
                 </div>
             </div>
+            <button type="button" @click="previewing = true; preview.showModal()">Предпросмотр объявления</button>
+            <dialog ref="preview" @close="previewing = false" aria-label="Предпросмотр объявления">
+                <div class="stack">
+                    <div class="row"><h2>Предпросмотр</h2><button type="button" @click="preview.close()">Закрыть</button></div>
+                    <template v-if="previewing && data.photo_ids.length">
+                        <img v-if="previews.has(data.photo_ids[0])" class="preview-photo" :src="previews.get(data.photo_ids[0])" alt="Обложка">
+                        <ProtectedImage v-else :key="data.photo_ids[0]" :path="version + '/photos/' + data.photo_ids[0]" />
+                    </template>
+                    <p v-else>Добавьте фотографию</p>
+                    <strong v-if="!id">{{ address.city }}, {{ address.street }} {{ address.building }}</strong>
+                    <p>{{ data.district }} · Комнат — {{ data.rooms }}</p>
+                    <p v-if="rates.daily">{{ rates.daily }} ₽ за ночь</p>
+                    <p v-if="rates.monthly">{{ rates.monthly }} ₽ за месяц</p>
+                    <p>{{ data.description }}</p><p>{{ data.rules }}</p>
+                    <small>Черновик. Объявление станет доступно после одобрения.</small>
+                </div>
+            </dialog>
             <small v-if="id">До решения модератора объявление исчезнет из поиска.</small>
             <button class="primary" :disabled="busy">Отправить на проверку</button>
         </form>

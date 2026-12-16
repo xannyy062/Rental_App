@@ -1,4 +1,5 @@
 <script setup>
+import OwnerCover from './OwnerCover.vue'
 import { useRoute } from 'vue-router'
 import { post } from './api'
 import { day, labels, time, usePage } from './shared'
@@ -25,7 +26,8 @@ function visibility(row) {
 <template>
     <section class="stack workspace">
         <div class="row">
-            <h1>{{ route.meta.title }}</h1>
+            <h1 v-if="page === '/owner'">Моё <em>жильё</em></h1>
+            <h1 v-else>{{ route.meta.title }}</h1>
             <RouterLink v-if="page === '/owner'" to="/owner/new" class="primary">Добавить объявление</RouterLink>
             <button :disabled="busy" @click="load()">Обновить</button>
         </div>
@@ -34,37 +36,40 @@ function visibility(row) {
             <RouterLink to="/bookings?role=landlord" :class="role === 'landlord' ? 'primary' : 'action'">Я сдаю</RouterLink>
         </div>
         <TaskState :error="error" :busy="busy" :notice="notice" :empty="!rows.length" />
-        <div v-for="row in rows" :key="row.id" class="record">
-            <template v-if="page === '/owner'">
-                <h2>{{ row.address }}</h2>
-                <p>Версия {{ row.version_number }} · {{ labels[row.moderation_status] }} · {{ labels[row.visibility] }}</p>
-                <div class="actions">
-                    <RouterLink class="action" :to="'/owner/' + row.id">Редактировать</RouterLink>
-                    <RouterLink v-if="row.visibility === 'PUBLISHED'" :to="'/housing/' + row.id">Открыть</RouterLink>
-                    <button v-if="row.moderation_status === 'APPROVED'" :disabled="busy" @click="visibility(row)">
-                        {{ row.visibility === 'PUBLISHED' ? 'Скрыть' : 'Восстановить' }}
-                    </button>
-                </div>
-            </template>
-            <template v-else-if="page === '/bookings'">
-                <RouterLink :to="'/bookings/' + row.id"><h2>{{ day(row.start_date) }} — {{ day(row.end_date) }}</h2></RouterLink>
-                <p>{{ labels[row.status] }} · № {{ row.id.slice(0, 8) }} · {{ time(row.created_at) }}</p>
-            </template>
-            <template v-else-if="page === '/chat'">
-                <RouterLink :to="'/chat/' + row.id"><h2>Диалог по объявлению № {{ row.listing_id.slice(0, 8) }}</h2></RouterLink>
-                <p>{{ time(row.last_message_at || row.created_at) }}</p>
-            </template>
-            <template v-else-if="page === '/notifications'">
-                <RouterLink :to="row.booking_id ? '/bookings/' + row.booking_id : '/chat/' + row.conversation_id">
-                    <h2>{{ labels[row.kind] }}</h2>
-                </RouterLink>
-                <p>{{ time(row.created_at) }}</p>
-            </template>
-            <template v-else>
-                <h2>{{ labels[row.target_type] }} · {{ row.decision ? 'Рассмотрена' : 'На рассмотрении' }}</h2>
-                <p>{{ time(row.created_at) }} · {{ row.reason }}</p>
-                <p v-if="row.decision">Решение «{{ labels[row.decision.action] }}». {{ row.decision.reason }}</p>
-            </template>
+        <div :class="page === '/owner' ? 'portfolio' : 'stack'">
+            <div v-for="row in rows" :key="row.id" class="record">
+                <template v-if="page === '/owner'">
+                    <OwnerCover v-if="row.visibility === 'PUBLISHED' && row.moderation_status === 'APPROVED'" :id="row.id" />
+                    <h2>{{ row.address }}</h2>
+                    <p>Версия {{ row.version_number }} · {{ labels[row.moderation_status] }} · {{ labels[row.visibility] }}</p>
+                    <div class="actions">
+                        <RouterLink class="action" :to="'/owner/' + row.id">Редактировать</RouterLink>
+                        <RouterLink v-if="row.visibility === 'PUBLISHED'" :to="'/housing/' + row.id">Открыть</RouterLink>
+                        <button v-if="row.moderation_status === 'APPROVED'" :disabled="busy" @click="visibility(row)">
+                            {{ row.visibility === 'PUBLISHED' ? 'Скрыть' : 'Восстановить' }}
+                        </button>
+                    </div>
+                </template>
+                <template v-else-if="page === '/bookings'">
+                    <RouterLink :to="'/bookings/' + row.id"><h2>{{ day(row.start_date) }} — {{ day(row.end_date) }}</h2></RouterLink>
+                    <p>{{ labels[row.status] }} · № {{ row.id.slice(0, 8) }} · {{ time(row.created_at) }}</p>
+                </template>
+                <template v-else-if="page === '/chat'">
+                    <RouterLink :to="'/chat/' + row.id"><h2>Диалог по объявлению № {{ row.listing_id.slice(0, 8) }}</h2></RouterLink>
+                    <p>{{ time(row.last_message_at || row.created_at) }}</p>
+                </template>
+                <template v-else-if="page === '/notifications'">
+                    <RouterLink :to="row.booking_id ? '/bookings/' + row.booking_id : '/chat/' + row.conversation_id">
+                        <h2>{{ labels[row.kind] }}</h2>
+                    </RouterLink>
+                    <p>{{ time(row.created_at) }}</p>
+                </template>
+                <template v-else>
+                    <h2>{{ labels[row.target_type] }} · {{ row.decision ? 'Рассмотрена' : 'На рассмотрении' }}</h2>
+                    <p>{{ time(row.created_at) }} · {{ row.reason }}</p>
+                    <p v-if="row.decision">Решение «{{ labels[row.decision.action] }}». {{ row.decision.reason }}</p>
+                </template>
+            </div>
         </div>
         <button v-if="cursor" :disabled="busy" @click="load(true)">Показать ещё</button>
     </section>
