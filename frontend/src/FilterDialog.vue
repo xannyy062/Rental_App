@@ -13,7 +13,7 @@ const draft = ref(defaults())
 const error = ref('')
 const amenities = ref(null)
 const directoryError = ref(false)
-const titles = { search: 'Район и даты', price: 'Цена и тариф', rooms: 'Комнаты',
+const titles = { district: 'Район Омска', dates: 'Даты поездки', price: 'Цена и тариф', rooms: 'Комнаты',
     amenity: 'Удобства', all: 'Все фильтры' }
 const districts = computed(() => new Set(['Кировский', 'Ленинский', 'Октябрьский',
     'Советский', 'Центральный', ...catalog.items.map(item => item.district), catalog.filters.district].filter(Boolean)))
@@ -40,7 +40,7 @@ async function open(key) {
 
 function reset() {
     const fields = { price: ['rental_type', 'min_rate', 'max_rate'], rooms: ['rooms'], amenity: ['amenity'],
-        search: ['district', 'start_date', 'end_date'] }
+        district: ['district'], dates: ['start_date', 'end_date'] }
     const empty = defaults()
     for (const key of fields[section.value] ?? Object.keys(empty)) draft.value[key] = empty[key]
     error.value = ''
@@ -63,13 +63,15 @@ defineExpose({ open })
                 <h2 id="dialog-title">{{ titles[section] }}</h2>
                 <button type="button" class="plain" aria-label="Закрыть" @click="modal.close()"><X /></button>
             </div>
-            <template v-if="show('search')">
+            <template v-if="show('district')">
                 <label>Район
                     <select v-model="draft.district">
                         <option value="">Все районы</option>
                         <option v-for="name in districts" :key="name">{{ name }}</option>
                     </select>
                 </label>
+            </template>
+            <template v-if="show('dates')">
                 <div class="pair">
                     <label>Заезд<input v-model="draft.start_date" type="date"></label>
                     <label>Выезд<input v-model="draft.end_date" type="date"></label>

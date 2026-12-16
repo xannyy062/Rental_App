@@ -41,6 +41,26 @@ export function located(item) {
 export const useCatalog = defineStore('catalog', () => {
     const filters = ref(defaults())
     const items = ref([])
+    const origin = ref(null)
+    const selection = ref([])
+    const visited = ref([])
+    const trip = ref(null)
+    const details = ref({})
+
+    function toggle(item) {
+        const index = selection.value.findIndex(row => row.id === item.id)
+        if (index >= 0) selection.value.splice(index, 1)
+        else if (selection.value.length < 3) selection.value.push(item)
+    }
+
+    function housing(id, source = '') {
+        const { start_date, end_date, rental_type } = (source === 'compare' || id === trip.value?.id)
+            && trip.value ? trip.value : filters.value
+        return { path: '/housing/' + id, query: {
+            tariff: rental_type, start: start_date || undefined, end: end_date || undefined,
+            from: source || undefined,
+        } }
+    }
     const points = computed(() => items.value.filter(located))
     const cursor = ref(null)
     const loading = ref(false)
@@ -54,6 +74,8 @@ export const useCatalog = defineStore('catalog', () => {
         error.value = ''
         loading.value = true
         if (!next) {
+            origin.value = null
+            details.value = {}
             items.value = []
             cursor.value = null
         }
@@ -72,5 +94,6 @@ export const useCatalog = defineStore('catalog', () => {
         }
     }
 
-    return { filters, items, points, cursor, loading, error, load }
+    return { filters, items, points, cursor, loading, error, load, origin, selection, toggle,
+        visited, trip, housing, details }
 })

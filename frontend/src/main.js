@@ -7,11 +7,13 @@ import './style.css'
 import './screens.css'
 import RentalApp from './RentalApp.vue'
 import TaskState from './TaskState.vue'
+import { useCatalog } from './catalog'
 import { account, restore } from './api'
 
 const pages = import.meta.glob(['./*Page.vue', './CatalogApp.vue', './ListingEditor.vue'])
 const routes = [
     ['/', 'CatalogApp', 'Жильё в Омске', 'public'],
+    ['/compare', 'ComparePage', 'Мой выбор', 'public'],
     ['/housing/:id', 'AccommodationPage', 'Объявление', 'public'],
     ['/login', 'ProfilePage', 'Вход', 'public'],
     ['/register', 'ProfilePage', 'Регистрация', 'public'],
@@ -33,18 +35,31 @@ const routes = [
 const router = createRouter({
     history: createWebHistory(),
     routes: [...routes, { path: '/:pathMatch(.*)*', redirect: '/' }],
-    scrollBehavior: (to, from, saved) => saved || { top: 0 },
+    scrollBehavior(to, from, saved) {
+        if (to.path === '/') {
+            const catalog = useCatalog()
+            if (catalog.origin && catalog.items.length) return { top: catalog.origin.top }
+        }
+        return saved || { top: 0 }
+    },
 })
-router.beforeEach(to => {
+router.beforeEach((to, from) => {
+    if (from.path === '/' && from.matched.length) {
+        const catalog = useCatalog()
+        const link = document.activeElement?.closest('.listing-link')
+        catalog.origin = { top: window.scrollY, id: link?.closest('article')?.id }
+    }
     const user = account.value
     if (to.meta.access !== 'public' && !user) return { path: '/login', query: { next: to.fullPath } }
     if (to.meta.access === 'moderator' && !user.is_moderator) return '/profile'
     if (['moderator', 'active'].includes(to.meta.access) && user.status !== 'ACTIVE') return '/profile'
 })
 router.afterEach(async to => {
-    document.title = to.meta.title + ' — Rental App'
+    document.title = to.meta.title + ' — Заходи'
     await nextTick()
-    document.querySelector('main')?.focus({ preventScroll: true })
+    const id = to.path === '/' && useCatalog().origin?.id
+    const target = id && document.getElementById(id)?.querySelector('a')
+    ;(target || document.querySelector('main'))?.focus({ preventScroll: true })
 })
 restore().then(() => createApp(RentalApp).component('TaskState', TaskState)
     .use(createPinia()).use(router).use(PrimeVue, { unstyled: true }).mount('#app'))

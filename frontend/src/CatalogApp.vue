@@ -1,6 +1,6 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, ref } from 'vue'
-import { CalendarDays, ChevronDown, List, MapPin, Search, SlidersHorizontal } from '@lucide/vue'
+import { CalendarDays, ChevronDown, LayoutGrid, MapPin, Map, SlidersHorizontal } from '@lucide/vue'
 import { defaults, useCatalog } from './catalog'
 import FilterDialog from './FilterDialog.vue'
 import ListingTile from './ListingTile.vue'
@@ -17,14 +17,10 @@ const date = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', tim
 const dates = computed(() => filters.value.start_date
     ? date.formatRange(new Date(filters.value.start_date), new Date(filters.value.end_date)) : '')
 const searchSummary = computed(() => [filters.value.district, dates.value].filter(Boolean).join(', '))
-const quick = computed(() => [
-    ['price', filters.value.rental_type === 'monthly' ? 'Цена за месяц' : 'Цена за ночь', hasPrice.value],
-    ['rooms', 'Комнаты', filters.value.rooms],
-    ['amenity', 'Удобства', filters.value.amenity.length],
-])
 
 function apply(values) {
     onMap.value = false
+    catalog.trip = null
     catalog.filters = values
     catalog.load()
 }
@@ -41,29 +37,23 @@ if (!catalog.items.length) catalog.load()
 </script>
 
 <template>
-    <Teleport to="#catalog-search">
-            <button class="search" @click="dialog.open('search')">
-                <span class="desktop"><MapPin />{{ filters.district || 'Все районы' }}</span>
-                <span class="desktop"><CalendarDays />{{ dates || 'Даты поездки' }}</span>
-                <span class="mobile">{{ searchSummary || 'Район и даты' }}</span>
-                <span class="search-icon"><Search /></span>
-            </button>
-    </Teleport>
     <section>
-        <h1>Жильё в Омске</h1>
+        <div class="row heading">
+            <h1>Жильё <em>в Омске</em></h1>
+            <div v-if="catalog.points.length" class="view-mode">
+                <button :aria-pressed="!onMap" @click="onMap = false"><LayoutGrid />Списком</button>
+                <button :aria-pressed="onMap" @click="onMap = true"><Map />На карте</button>
+            </div>
+        </div>
         <div class="toolbar">
-            <button v-for="[key, label, active] in quick" :key="key" class="desktop"
-                :class="{ active }" @click="dialog.open(key)">
-                {{ label }}<ChevronDown :size="16" />
+            <button class="primary" @click="dialog.open('dates')"><CalendarDays />{{ dates || 'Выбрать даты' }}</button>
+            <button @click="dialog.open('district')"><MapPin />{{ filters.district || 'Все районы' }}<ChevronDown /></button>
+            <button :class="{ active: hasPrice }" @click="dialog.open('price')">
+                {{ filters.rental_type === 'monthly' ? 'За месяц' : 'Цена' }}<ChevronDown />
             </button>
-            <button :class="{ active: selected }" @click="dialog.open('all')">
-                <SlidersHorizontal />Фильтры
-            </button>
-            <button v-if="selected" class="plain reset" @click="apply(defaults())">Сбросить</button>
-            <button v-if="catalog.points.length" class="map-button toggle" @click="onMap = !onMap">
-                <template v-if="onMap"><List />Списком</template>
-                <template v-else><MapPin />На карте</template>
-            </button>
+            <button :class="{ active: selected }" @click="dialog.open('all')"><SlidersHorizontal />Фильтры</button>
+            <button v-if="selected" class="plain" @click="apply(defaults())">Сбросить</button>
+            <small v-if="catalog.items.length">Показано {{ catalog.items.length }}</small>
         </div>
         <FilterDialog ref="dialog" @apply="apply" />
         <template v-if="onMap">

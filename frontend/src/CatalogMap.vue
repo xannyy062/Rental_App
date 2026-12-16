@@ -11,7 +11,10 @@ const failed = ref(false)
 let map
 
 onMounted(() => {
-    map = L.map(container.value, { zoomControl: false })
+    const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    map = L.map(container.value, {
+        zoomControl: false, zoomAnimation: motion, fadeAnimation: motion, markerZoomAnimation: motion,
+    })
     L.control.zoom({ zoomInTitle: 'Приблизить', zoomOutTitle: 'Отдалить' }).addTo(map)
     const groups = new Map()
     for (const item of props.points) {
@@ -21,6 +24,7 @@ onMounted(() => {
         groups.get(key).items.push(item)
     }
     const bounds = L.latLngBounds([])
+    const pins = []
     for (const { coords, items } of groups.values()) {
         bounds.extend(coords)
         const popup = document.createElement('div')
@@ -32,10 +36,32 @@ onMounted(() => {
         }
         const label = items.length > 1 ? String(items.length) : price(items[0], props.kind) || '•'
         const icon = L.divIcon({ className: 'pin', html: label, iconSize: [88, 44] })
-        L.marker(coords, { icon, title: items[0].address }).addTo(map)
+        const marker = L.marker(coords, { icon, title: items[0].address }).addTo(map)
             .bindPopup(popup, { maxHeight: 180 })
+        const line = L.polyline([], { color: '#533aca', weight: 2, interactive: false }).addTo(map)
+        pins.push({ marker, line, coords })
     }
     map.fitBounds(bounds, { padding: [55, 55], maxZoom: 15 })
+    // Offset overlapping price labels, keeping the exact point at the end of the leader.
+    function arrange() {
+        const used = []
+        for (const { marker, line, coords } of pins) {
+            const point = map.latLngToLayerPoint(coords)
+            let label = point
+            let i = 0
+            while (used.some(p => Math.abs(label.x - p.x) < 92 && Math.abs(label.y - p.y) < 48)) {
+                i++
+                const offset = Math.ceil(i / 2) * (i % 2 ? -50 : 50)
+                label = point.add([0, offset])
+            }
+            used.push(label)
+            const position = i ? map.layerPointToLatLng(label) : coords
+            marker.setLatLng(position)
+            line.setLatLngs(i ? [coords, position] : [])
+        }
+    }
+    arrange()
+    map.on('zoomend', arrange)
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
         attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
