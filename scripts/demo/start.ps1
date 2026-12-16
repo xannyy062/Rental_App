@@ -44,7 +44,7 @@ try {
         Invoke-DemoNpm run lint
         Invoke-DemoNpm test
         Invoke-DemoNpm run build
-        Invoke-DemoNpm run e2e -- catalog.spec.js journey.spec.js
+        Invoke-DemoNpm run e2e -- catalog.spec.js selection.spec.js journey.spec.js
         # A separate window avoids exhausting the ten logins/refreshes per minute.
         Start-Sleep -Seconds 60
         Invoke-DemoNpm run e2e -- session.spec.js

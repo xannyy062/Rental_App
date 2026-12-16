@@ -23,7 +23,7 @@ async function capture(page, name, info) {
     await page.evaluate(() => document.fonts.ready)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const mask = name === 'signed' ? [page.locator('a[href^="/housing/"]')] : []
-    await page.screenshot({ path: '../tmp/' + name + '-' + info.project.name + '.png', mask, maskColor: '#dedfe1' })
+    await page.screenshot({ path: '../tmp/zahodi-' + name + '-' + info.project.name + '.png', mask, maskColor: '#dedfe1' })
 }
 async function download(page, label) {
     const file = page.waitForEvent('download')
@@ -31,20 +31,42 @@ async function download(page, label) {
     const result = await file
     const bytes = readFileSync(await result.path())
     expect(bytes.subarray(0, 5).toString()).toBe('%PDF-')
+    if (label === 'Скачать итоговый PDF') {
+        const url = await page.evaluate(data => URL.createObjectURL(
+            new Blob([Uint8Array.from(data)], { type: 'application/pdf' }),
+        ), Array.from(bytes))
+        const viewer = await page.context().newPage()
+        try {
+            await viewer.goto(url)
+            expect(await viewer.evaluate(() => document.contentType)).toBe('application/pdf')
+            await expect.poll(() => viewer.frames().some(frame => frame.url().startsWith('chrome-extension:'))
+                || viewer.locator('embed[type="application/pdf"]').count().then(count => count > 0),
+            ).toBe(true)
+        } finally {
+            await viewer.close()
+            await page.evaluate(value => URL.revokeObjectURL(value), url)
+        }
+    }
     await result.delete()
 }
-async function sign(page, role) {
+function beforePayment() {
+    return execFileSync('docker', ['exec', project + '-api-1', 'python', '-c',
+        'import time; print(time.time_ns())'], { encoding: 'utf8' }).trim()
+}
+async function sign(page, role, since) {
     await expect(input(page, 'Код из учебного письма')).toBeVisible()
     const readCode = `from pathlib import Path
 import re,sys
 for path in sorted(Path('/run/rental-demo-mails').glob('*.eml'),key=lambda p:p.stat().st_mtime,reverse=True):
+    if path.stat().st_mtime_ns < int(sys.argv[2]):
+        continue
     text=path.read_text()
     if 'To: '+sys.argv[1]+'@example.net' in text:
         print(re.search(r'Code: ([0-9]{6})',text)[1])
         break`
     let code
     await expect.poll(() => {
-        code = execFileSync('docker', ['exec', project + '-api-1', 'python', '-c', readCode, role],
+        code = execFileSync('docker', ['exec', project + '-api-1', 'python', '-c', readCode, role, since],
             { encoding: 'utf8' }).trim()
         return code.length
     }).toBe(6)
@@ -73,7 +95,7 @@ test('published listing to two signatures, final PDF, complaint and refund', asy
         })
     }
     await signIn(owner, 'landlord')
-    await link(owner, 'Моё жильё').click()
+    await link(owner.locator('main'), 'Моё жильё').click()
     await link(owner, 'Добавить объявление').click()
     for (const [field, value] of Object.entries({
         'Улица': street, 'Дом': '18', 'Квартира': suffix, 'Район': 'Центральный',
@@ -85,12 +107,16 @@ test('published listing to two signatures, final PDF, complaint and refund', asy
     await input(owner, 'Долгота').fill('73.391')
     await owner.locator('[type=file]').setInputFiles([5, 3, 1, 4].map(n => '../scripts/demo/room-' + n + '.jpg'))
     await expect(owner.getByAltText('Новое фото')).toHaveCount(4)
+    await button(owner, 'Предпросмотр объявления').click()
+    await expect(owner.getByRole('dialog')).toContainText(description)
+    await expect(owner.getByRole('dialog')).not.toContainText(suffix)
+    await button(owner, 'Закрыть').click()
     await button(owner, 'Отправить на проверку').click()
     await expect(owner.getByText(/На проверке/).first()).toBeVisible()
     await capture(owner, 'owner', info)
 
     await signIn(moderator, 'moderator')
-    await link(moderator, 'Модерация').click()
+    await link(moderator.locator('main'), 'Модерация').click()
     const review = moderator.locator('form').filter({ hasText: description }).first()
     await review.getByRole('combobox', { name: 'Решение' }).selectOption('APPROVED')
     await expect(review.locator('img')).toHaveCount(4)
@@ -102,18 +128,20 @@ test('published listing to two signatures, final PDF, complaint and refund', asy
     await tenant.locator('article').filter({ hasText: street }).first().getByRole('link').click()
     await expect(tenant.getByText(description)).toBeVisible()
     const date = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
+    await expect(input(tenant, 'Заезд')).toHaveValue('')
+    await expect(button(tenant, 'Отправить заявку')).toBeDisabled()
     await input(tenant, 'Заезд').fill(date(8))
     await input(tenant, 'Выезд').fill(date(10))
-    await expect(button(tenant, 'Забронировать')).toBeEnabled()
+    await expect(button(tenant, 'Отправить заявку')).toBeEnabled()
     await expect(tenant.getByText('2 ночи')).toBeVisible()
     await expect(tenant.locator('.booking-bar strong')).toHaveText('6 400 ₽')
     await tenant.getByRole('heading', { level: 1 }).click()
     await capture(tenant, 'housing', info)
-    await button(tenant, 'Забронировать').click()
+    await button(tenant, 'Отправить заявку').click()
     await input(tenant, 'Электронная почта').fill('tenant@example.net')
     await input(tenant, 'Пароль').fill(password)
     await button(tenant, 'Войти').click()
-    await expect(button(tenant, 'Забронировать')).toBeEnabled()
+    await expect(button(tenant, 'Отправить заявку')).toBeEnabled()
     await button(tenant, 'Написать владельцу').click()
     await input(tenant, 'Сообщение').fill('Уточните время заезда')
     await button(tenant, 'Отправить').click()
@@ -126,12 +154,12 @@ test('published listing to two signatures, final PDF, complaint and refund', asy
     await capture(tenant, 'chat', info)
     await tenant.goBack()
     await expect(tenant.locator('.booking-bar strong')).toHaveText('6 400 ₽')
-    await button(tenant, 'Забронировать').click()
+    await button(tenant, 'Отправить заявку').click()
     await expect(tenant.getByRole('heading', { name: /Ждёт подтверждения/ })).toBeVisible()
     const booking = tenant.url().split('/').pop()
     await tenant.goBack()
     await expect(tenant.getByRole('alert')).toContainText('Эти даты недоступны')
-    await expect(button(tenant, 'Забронировать')).toBeDisabled()
+    await expect(button(tenant, 'Отправить заявку')).toBeDisabled()
     await tenant.goForward()
     await menu(owner, 'Мои брони')
     await link(owner, 'Я сдаю').click()
@@ -141,10 +169,11 @@ test('published listing to two signatures, final PDF, complaint and refund', asy
     await menu(tenant, 'Уведомления')
     await tenant.locator('a[href="/bookings/' + booking + '"]').click()
     await download(tenant, 'Скачать PDF')
+    const since = beforePayment()
     await tenant.getByRole('button', { name: /Оплатить/ }).click()
-    await sign(tenant, 'tenant')
+    await sign(tenant, 'tenant', since)
     await button(owner, 'Обновить').click()
-    await sign(owner, 'landlord')
+    await sign(owner, 'landlord', since)
     await expect(button(tenant, 'Скачать итоговый PDF')).toBeVisible({ timeout: 25000 })
     await download(tenant, 'Скачать итоговый PDF')
     await capture(tenant, 'signed', info)

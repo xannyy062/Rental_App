@@ -14,7 +14,7 @@ test('daily listings, filters, map and empty results on the local API', async ({
     expect(data.items.length).toBeGreaterThan(0)
     const cards = page.getByRole('article')
     await expect(cards).toHaveCount(data.items.length)
-    await expect(cards.first()).toContainText(data.items[0].address)
+    await expect(cards.first()).toContainText(data.items[0].address.replace(/^Омск, /, ''))
     await expect(cards.first()).toContainText('за ночь')
     await expect.poll(() => page.locator('article img').evaluateAll(images =>
         images.filter(img => img.naturalWidth > 0 && img.getBoundingClientRect().top < innerHeight).length
@@ -22,7 +22,7 @@ test('daily listings, filters, map and empty results on the local API', async ({
     await page.waitForLoadState('networkidle')
     await page.evaluate(() => document.fonts.ready)
     await fits(page)
-    await page.screenshot({ path: '../tmp/catalog-' + info.project.name + '.png' })
+    await page.screenshot({ path: '../tmp/zahodi-catalog-' + info.project.name + '.png' })
 
     await button('Фильтры').click()
     await fits(page)
@@ -40,9 +40,10 @@ test('daily listings, filters, map and empty results on the local API', async ({
     await expect(pins).toHaveCount(new Set(positions.map(i => [i.latitude, i.longitude].join())).size)
     await expect(page.locator('.leaflet-tile-loaded').first()).toBeVisible({ timeout: 12000 })
     await fits(page)
+    for (const pin of await pins.all()) await pin.click({ trial: true })
     await pins.first().click()
     await page.locator('.leaflet-popup-content button').first().click()
-    await expect(page.locator('article:focus')).toContainText(positions[0].address)
+    await expect(page.locator('article:focus')).toContainText(positions[0].address.replace(/^Омск, /, ''))
 
     await button('Фильтры').click()
     await page.getByLabel('До, ₽ за ночь').fill('0')

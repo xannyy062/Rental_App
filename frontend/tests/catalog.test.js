@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { defaults, filterError, located, price, searchParams } from '../src/catalog'
+import { createPinia, setActivePinia } from 'pinia'
+import { useCatalog, defaults, filterError, located, price, searchParams } from '../src/catalog'
 
 test('search sends only daily rentals and the page size by default', () => {
     expect(searchParams(defaults()).toString()).toBe('rental_type=daily&limit=12')
@@ -39,4 +40,25 @@ test('both coordinates must be present and in range', () => {
     expect(located({ latitude: null, longitude: 73 })).toBe(false)
     expect(located({ latitude: 55 })).toBe(false)
     expect(located({ latitude: 91, longitude: 73 })).toBe(false)
+})
+
+test('shortlist holds three unique listings and releases a slot on removal', () => {
+    setActivePinia(createPinia())
+    const store = useCatalog()
+    for (const id of [1, 2, 3, 4]) store.toggle({ id })
+    expect(store.selection.map(row => row.id)).toEqual([1, 2, 3])
+    store.toggle({ id: 2 })
+    store.toggle({ id: 4 })
+    expect(store.selection.map(row => row.id)).toEqual([1, 3, 4])
+})
+
+test('inspection uses explicit dates only and keeps the original query intact', () => {
+    setActivePinia(createPinia())
+    const store = useCatalog()
+    expect(store.housing('a').query.start).toBeUndefined()
+    store.trip = { id: 'a', rental_type: 'monthly', start_date: '2031-02-01', end_date: '2031-03-01' }
+    expect(store.housing('b', 'compare').query.tariff).toBe('monthly')
+    expect(store.housing('a').query.start).toBe('2031-02-01')
+    expect(store.housing('b').query.start).toBeUndefined()
+    expect(store.filters).toEqual(defaults())
 })
