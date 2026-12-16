@@ -71,7 +71,7 @@ BR-01–BR-03 и NFR-01–NFR-09 — проектные цели; NFR-10 фик�
 | AC-05.1 | FR-02 | US-05 | ЛР 4Б — [HTTP-тесты каталога на PostgreSQL](../tests/test_v1_accounts.py) проверяют фильтры цены, дат, удобств и рейтинга, включая порог, текущую версию и пагинацию. ЛР 8 — [параметры запроса](../frontend/tests/catalog.test.js), посуточная выдача, комнаты, пустой результат и сброс (AC-05.2) в [браузере](../frontend/tests/catalog.spec.js) |
 | AC-05.2–4 | FR-02 | US-05 | ЛР 4А/5/8: пустая выдача, смежные даты и тарифы |
 | AC-06.1–3 | FR-02 | US-06 | ЛР 8 — [метки текущей выдачи](../frontend/src/CatalogMap.vue), [проверка перехода в список и отказа тайлов](../frontend/tests/catalog.spec.js). Из списка открывается [карточка](../frontend/src/AccommodationPage.vue) |
-| AC-07.1–4 | FR-02 | US-07 | ЛР 4Б/7/8: публичные и приватные данные |
+| AC-07.1–4 | FR-02 | US-07 | ЛР 4Б/7/8: публичные и приватные данные. [Сравнение и возврат к выдаче](../frontend/tests/selection.spec.js), [расчёт, заявка и договор](../frontend/tests/journey.spec.js) |
 | AC-08.1–7 | FR-03 | US-08 | LR03-08 — [интервалы, цена, снимок и дедлайн](../tests/test_booking_domain.py). LR03-09 — [тесты сервиса и атомарного резервирования](../tests/test_booking_service.py), [HTTP](../tests/test_bookings_api.py). ЛР 4А (М09) — [ограничение PostgreSQL](../tests/test_migrations.py) для AC-08.4–5 и [20 конкурентных HTTP-запросов](../tests/test_postgres_booking_app.py) для AC-08.4 в учебном режиме |
 | AC-09.1–4 | FR-03 | US-09 | ЛР 3Б/4Б/5: переходы и границы |
 | AC-10.1–7 | FR-03 | US-10 | ЛР 3Б/4Б/5: отмена, права, возврат и сохранение дня поздней отмены |
