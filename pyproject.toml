@@ -21,6 +21,7 @@ dependencies = [
     "redis>=6,<8",
     "sqlalchemy[asyncio]>=2,<3",
     "structlog>=25,<27",
+    "tzdata>=2026.6 ; sys_platform == 'win32'",
     "uvicorn>=0.34,<1",
 ]
 
