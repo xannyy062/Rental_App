@@ -10,7 +10,14 @@
     flex-wrap: wrap;
     z-index: 1050;
 }
+.catalog .heading { margin-bottom: 16px }
 .toolbar small { margin-left: auto }
+.duration button { min-height: 34px }
+.duration button[aria-pressed=true] { color: #4226ad }
+.extras { margin: -4px 0 18px }
+.extras button { font-size: 13px; color: #4226ad; background: var(--tint); border: 0; min-height: 36px }
+.extras svg { width: 14px }
+.skeleton::after { content: ''; display: block; width: 64%; height: 14px; margin: 16px 0 34px; background: var(--surface) }
 .toolbar .lucide-chevron-down { width: 15px }
 .results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 31px 22px }
 article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
@@ -18,7 +25,7 @@ article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
 .photo { background: #eeedf3; color: var(--muted); justify-content: center; aspect-ratio: 1.46; border-radius: 14px; overflow: hidden }
 .photo img, .large-photo img { width: 100%; height: 100%; display: block; object-fit: cover; animation: appear .2s ease-out }
 .caption { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 9px; padding-top: 13px; align-items: baseline }
-.caption h2 { font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.caption h2 { font-size: 17px; line-height: 1.35; text-wrap: pretty }
 .caption strong { font-size: 18px; letter-spacing: -.034em; font-weight: 800 }
 .caption :nth-child(even) { text-align: right }
 .listing-link { color: inherit; text-decoration: none }
@@ -34,6 +41,8 @@ article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
 .cycle { top: calc(50% - 18px); opacity: 0 }
 .cover:focus-within .cycle, article:hover .cycle { opacity: 1 }
 .seen { bottom: 11px; color: white; padding: 5px 9px; background: #191824bd; font-size: 12px; border-radius: 8px; pointer-events: none }
+.counter { position: absolute; left: 12px; bottom: 11px; color: white; font-size: 12px;
+    font-weight: 700; background: #171622c9; padding: 4px 9px; border-radius: 7px; pointer-events: none }
 .more { margin: 32px auto }
 .status { display: grid; gap: 16px; justify-items: center; padding: 60px 0; text-align: center }
 .feature { border-top: 1px solid var(--line); padding-top: 12px; font-size: 14px }
@@ -59,8 +68,15 @@ article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
 .thumbs img { width: 100%; aspect-ratio: 1.45; object-fit: cover }
 .reservation { grid-area: reserve; background: #f8f7fd; border: 0; position: sticky; top: 12px }
 .reservation h2 { font-size: 26px; letter-spacing: -.04em }
-.panel.reservation label { display: flex; align-items: center; justify-content: space-between }
-.reservation input { width: 69% }
+.reservation { container-type: inline-size }
+.panel.reservation label { display: grid; gap: 6px }
+@container (max-width: 320px) {
+    .reservation .dates { grid-template-columns: minmax(0, 1fr) }
+}
+.amenities, .amenities span { display: flex; align-items: center; gap: 8px }
+.amenities { flex-wrap: wrap; gap: 8px 22px }
+.amenities svg { width: 17px; color: #147251 }
+.description .actions a { margin-left: auto; font-size: 13px; color: var(--muted) }
 .booking-bar { gap: 12px }
 .booking-bar .row { font-size: 18px; border-top: 1px solid var(--line); padding-top: 15px }
 .booking-bar .primary { min-height: 49px; font-size: 15px }
@@ -94,6 +110,7 @@ article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
     .results:not(.comparison) { grid-template-columns: repeat(4, minmax(0, 1fr)) }
 }
 @media (max-width: 1150px) {
+    .toolbar small { display: none }
     .results { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 16px }
     .comparison { grid-template-columns: repeat(3, minmax(0, 1fr)) }
     .toolbar { gap: 8px }
@@ -103,7 +120,6 @@ article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
     .ticket { padding: 15px }
 }
 @media (max-width: 900px) {
-    .toolbar small { display: none }
     .housing { grid-template-columns: minmax(0, 1fr) 280px }
 }
 @media (max-width: 720px) {
@@ -120,6 +136,26 @@ article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
     .caption h2 { font-size: 15px }
     .steps li { flex-direction: column }
     .reservation input { padding: 5px }
+    .catalog .toolbar { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)) }
+    .catalog .toolbar > button { padding: 0 6px; gap: 6px }
+    .catalog .duration { grid-column: 1 / -1 }
+    .duration button { flex: 1 }
+    .catalog .heading { margin-bottom: 12px }
+    .catalog .heading .view-mode { margin-left: auto }
+}
+@media (max-width: 540px) {
+    .catalog .heading .view-mode button { font-size: 0; gap: 0; padding-inline: 9px }
+    .catalog .heading { gap: 5px }
+    .catalog h1 { font-size: clamp(25px, 7.6vw, 32px) }
+}
+@media (min-width: 380px) and (max-width: 620px) {
+    .filter-dialog .pair, .reservation .dates { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    .filter-dialog input[type=date], .reservation input[type=date] { font-size: 14px; padding-inline: 5px }
+}
+@media (max-height: 740px) and (min-width: 866px) {
+    header { gap: 16px; padding-block: 16px }
+    .choices { gap: 10px; padding-top: 14px }
+    .illus { width: 116px }
 }
 
 .portfolio { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(345px, 100%), 1fr)); gap: 22px; align-items: start }

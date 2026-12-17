@@ -42,6 +42,7 @@ function close() {
             <RouterLink to="/" :class="{ current: route.path.startsWith('/housing/') }"><Search />Поиск жилья</RouterLink>
             <RouterLink to="/bookings"><CalendarDays />Мои брони</RouterLink>
             <RouterLink to="/chat"><MessageCircle />Сообщения</RouterLink>
+            <RouterLink v-if="!account" to="/owner/new"><Home />Сдать жильё</RouterLink>
             <template v-if="account?.status === 'ACTIVE'">
                 <RouterLink to="/owner"><Home />Моё жильё</RouterLink>
                 <RouterLink v-if="account.is_moderator" to="/moderation"><ShieldCheck />Модерация</RouterLink>
@@ -67,6 +68,7 @@ function close() {
                     <RouterLink to="/complaints">Мои жалобы</RouterLink>
                 </template>
                 <template v-else>
+                    <RouterLink to="/owner/new">Сдать жильё</RouterLink>
                     <RouterLink to="/login">Войти</RouterLink>
                     <RouterLink to="/register">Регистрация</RouterLink>
                 </template>

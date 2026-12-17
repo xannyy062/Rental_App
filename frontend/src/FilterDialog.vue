@@ -2,7 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { X } from '@lucide/vue'
 import InputText from 'primevue/inputtext'
-import { defaults, filterError, useCatalog } from './catalog'
+import { defaults, earliestCheckin, filterError, nextDay, useCatalog } from './catalog'
 import { getAmenities } from './api'
 
 const catalog = useCatalog()
@@ -13,6 +13,7 @@ const draft = ref(defaults())
 const error = ref('')
 const amenities = ref(null)
 const directoryError = ref(false)
+const firstDay = ref('')
 const titles = { district: 'Район Омска', dates: 'Даты поездки', price: 'Цена и тариф', rooms: 'Комнаты',
     amenity: 'Удобства', all: 'Все фильтры' }
 const districts = computed(() => new Set(['Кировский', 'Ленинский', 'Октябрьский',
@@ -23,6 +24,7 @@ function show(key) {
 }
 
 async function open(key) {
+    firstDay.value = earliestCheckin()
     section.value = key
     draft.value = { ...catalog.filters, amenity: [...catalog.filters.amenity] }
     error.value = ''
@@ -48,6 +50,9 @@ function reset() {
 
 function submit() {
     error.value = filterError(draft.value)
+    if (show('dates') && draft.value.start_date && draft.value.start_date < earliestCheckin()) {
+        error.value = 'Заезд в 14:00 по Омску уже прошёл. Измените даты.'
+    }
     if (error.value) return
     modal.value.close()
     emit('apply', draft.value)
@@ -57,7 +62,7 @@ defineExpose({ open })
 </script>
 
 <template>
-    <dialog ref="modal" aria-labelledby="dialog-title">
+    <dialog ref="modal" class="filter-dialog" aria-labelledby="dialog-title">
         <form @submit.prevent="submit">
             <div class="row">
                 <h2 id="dialog-title">{{ titles[section] }}</h2>
@@ -73,12 +78,12 @@ defineExpose({ open })
             </template>
             <template v-if="show('dates')">
                 <div class="pair">
-                    <label>Заезд<input v-model="draft.start_date" type="date"></label>
-                    <label>Выезд<input v-model="draft.end_date" type="date"></label>
+                    <label>Заезд<input v-model="draft.start_date" type="date" :min="firstDay"></label>
+                    <label>Выезд<input v-model="draft.end_date" type="date" :min="nextDay(draft.start_date || firstDay)"></label>
                 </div>
             </template>
             <label v-if="show('price')">Тариф
-                <select v-model="draft.rental_type">
+                <select v-model="draft.rental_type" @change="draft.min_rate = draft.max_rate = ''">
                     <option value="daily">Посуточно</option>
                     <option value="monthly">За месяц</option>
                 </select>
@@ -108,7 +113,7 @@ defineExpose({ open })
                 </select>
             </label>
             <p v-if="error" role="alert">{{ error }}</p>
-            <div class="row">
+            <div class="row filter-actions">
                 <button type="button" @click="reset">Сбросить</button>
                 <button class="primary">Найти жильё</button>
             </div>

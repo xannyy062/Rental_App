@@ -2,9 +2,9 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ChoiceButton from './ChoiceButton.vue'
-import { ArrowLeft, ChevronLeft, ChevronRight, MapPin } from '@lucide/vue'
+import { ArrowLeft, ChevronLeft, ChevronRight, MapPin, MessageCircle, Check } from '@lucide/vue'
 import { account, getAmenities, getDetails, post, request } from './api'
-import { filterError, located, price, useCatalog } from './catalog'
+import { earliestCheckin, filterError, located, nextDay, price, useCatalog } from './catalog'
 import { day, money, useTask } from './shared'
 import CatalogMap from './CatalogMap.vue'
 import ReviewsList from './ReviewsList.vue'
@@ -28,7 +28,7 @@ const kind = ref((route.query.tariff || catalog.filters.rental_type) === 'monthl
 const loaded = ref(false)
 const retry = ref(0)
 const saved = catalog.trip?.id === id && !comparing ? catalog.trip : null
-const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Omsk' }).format(new Date())
+const today = earliestCheckin()
 const after = n => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10)
 const start = ref(saved?.start_date ?? String(route.query.start || catalog.filters.start_date))
 const end = ref(saved?.end_date ?? String(route.query.end || catalog.filters.end_date))
@@ -75,20 +75,21 @@ watch([item, start, end, kind, retry], async (_, previous, cleanup) => {
         catalog.trip = { id, start_date: '', end_date: '', rental_type: kind.value }
         return
     }
-    if (start.value < today) { warning.value = 'Выберите будущие даты'; return }
+    if (start.value < earliestCheckin()) { warning.value = 'Заезд в 14:00 по Омску уже прошёл. Измените даты.'; return }
     catalog.trip = { id, start_date: start.value, end_date: end.value, rental_type: kind.value }
-    let current = true
-    cleanup(() => { current = false })
+    const controller = new AbortController()
+    const { signal } = controller
+    cleanup(() => controller.abort())
     checking.value = true
     try {
         const query = new URLSearchParams({ start_date: start.value, end_date: end.value, rental_type: kind.value })
-        const result = await request(path + '/availability?' + query)
-        if (!current) return
+        const result = await request(path + '/availability?' + query, { signal })
+        if (signal.aborted) return
         total.value = result.total_price || ''
         if (!total.value) warning.value = 'Эти даты недоступны. Выберите другой период.'
     } catch (reason) {
-        if (current) warning.value = reason.message
-    } finally { if (current) checking.value = false }
+        if (!signal.aborted) warning.value = reason.message
+    } finally { if (!signal.aborted) checking.value = false }
 }, { flush: 'sync' })
 
 let attempt
@@ -99,6 +100,7 @@ function enter() {
     return false
 }
 function reserve() {
+    if (start.value && start.value < earliestCheckin()) { retry.value++; return }
     if (!loaded.value || !total.value || own.value || !enter()) return
     run(async () => {
         const body = { listing_id: id, start_date: start.value, end_date: end.value, rental_type: kind.value }
@@ -152,7 +154,7 @@ function removePhoto() {
         <div class="housing">
             <div class="summary">
                 <h1>{{ item.address.replace(/^Омск, /, '') }}</h1>
-                <p>Омск, {{ item.district }} · Комнат — {{ item.rooms }}</p>
+                <p>Омск · {{ item.district }} · Комнат — {{ item.rooms }}</p>
                 <button v-if="located(item)" class="map-button place" @click="onMap = !onMap">
                     <MapPin />{{ onMap ? 'К фотографиям' : 'На карте' }}
                 </button>
@@ -181,8 +183,10 @@ function removePhoto() {
                 <select v-if="item.tariffs.length > 1" v-model="kind" aria-label="Тариф">
                     <option value="daily">Посуточно</option><option value="monthly">За месяц</option>
                 </select>
-                <label>Заезд<input v-model="start" type="date" :min="today" required></label>
-                <label>Выезд<input v-model="end" type="date" :min="start" required></label>
+                <div class="pair dates">
+                    <label>Заезд<input v-model="start" type="date" :min="today" required></label>
+                    <label>Выезд<input v-model="end" type="date" :min="nextDay(start || today)" required></label>
+                </div>
                 <small v-if="!start && !end">Выберите даты для расчёта стоимости поездки.</small>
                 <p v-if="checking" role="status">Проверяем даты…</p>
                 <p v-else-if="warning" role="alert">{{ warning }}</p>
@@ -194,21 +198,24 @@ function removePhoto() {
                     <div class="row"><span>Итого</span><strong aria-live="polite">{{ total ? money(total) : '—' }}</strong></div>
                     <RouterLink v-if="own" class="primary" :to="'/owner/' + id">Редактировать</RouterLink>
                     <button v-else class="primary" :disabled="busy || !total || !active || !loaded">Отправить заявку</button>
-                    <small v-if="!own">Сумма предварительная. Заявку подтверждает владелец.</small>
+                    <small v-if="!active">Новые заявки недоступны для заблокированного профиля.</small>
+                    <small v-else-if="!own">{{ account ? 'Сумма предварительная.' : 'Для заявки потребуется вход.' }} Бронь подтверждает владелец.</small>
                 </div>
             </form>
             <div class="stack description">
+                <div v-if="loaded && !own" class="actions">
+                    <button v-if="active" :disabled="busy" @click="chat"><MessageCircle />Написать владельцу</button>
+                    <RouterLink :to="'/complaints/listing/' + id">Пожаловаться</RouterLink>
+                </div>
                 <p>{{ item.description }}</p>
-                <p v-if="amenities.length">{{ amenities.map(a => a.name).join(' · ') }}</p>
+                <div v-if="amenities.length" class="amenities">
+                    <span v-for="entry in amenities" :key="entry.id"><Check />{{ entry.name }}</span>
+                </div>
                 <h2>Правила проживания</h2><p>{{ item.rules || 'Не указаны' }}</p>
                 <details v-if="loaded"><summary>Свободные даты на год</summary>
                     <p v-for="period in periods" :key="period.start_date">{{ day(period.start_date) }} — {{ day(period.end_date) }}</p>
                     <p v-if="!periods.length">Свободных дат нет</p>
                 </details>
-                <div v-if="loaded && !own" class="actions">
-                    <button v-if="active" :disabled="busy" @click="chat">Написать владельцу</button>
-                    <RouterLink :to="'/complaints/listing/' + id">Пожаловаться</RouterLink>
-                </div>
                 <ReviewsList :path="path + '/reviews'" />
             </div>
         </div>

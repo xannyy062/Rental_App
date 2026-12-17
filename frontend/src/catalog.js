@@ -17,13 +17,31 @@ export function searchParams(filters, cursor) {
     return query
 }
 
+export function earliestCheckin(now = new Date()) {
+    const hour = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Omsk', hour: '2-digit', hourCycle: 'h23' }).format(now)
+    const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Omsk' }).format(now)
+    return Number(hour) < 14 ? day : nextDay(day)
+}
+
+export function nextDay(day) {
+    if (!day || !validDay(day) || day === '9999-12-31') return ''
+    return new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)
+}
+
+function validDay(day) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))
+        && new Date(day).toISOString().startsWith(day)
+}
+
 export function filterError({ start_date: start, end_date: end, min_rate: min = '', max_rate: max = '' }) {
     if (start || end) {
         if (!start || !end) return 'Укажите обе даты'
+        if (!validDay(start) || !validDay(end)) return 'Проверьте даты поездки'
         if (start >= end) return 'Выезд должен быть позже заезда'
         if (Date.parse(end) - Date.parse(start) > 366 * 86400000) return 'Выберите период до 366 ночей'
     }
-    if (min !== '' && max !== '' && BigInt(min) > BigInt(max)) return 'Проверьте диапазон цен'
+    if ([min, max].some(value => value !== '' && !/^\d{1,12}$/.test(value))) return 'Укажите цену в целых рублях'
+    if (min !== '' && max !== '' && Number(min) > Number(max)) return 'Проверьте диапазон цен'
     return ''
 }
 

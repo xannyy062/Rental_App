@@ -2,8 +2,11 @@
     font: 550 15px/1.48 'Manrope Variable', sans-serif;
     color: #22212b;
     --blue: #533aca;
-    --line: #e4e3e9;
-    --muted: #696772;
+    --line: #e1e0e8;
+    --muted: #5e5c6b;
+    --control: 10px;
+    --radius: 16px;
+    --space: 16px;
     --tint: #efecff;
     --surface: #f6f5f9;
     accent-color: var(--blue);
@@ -33,7 +36,7 @@ button, input, select, textarea, .action, a.primary {
     background: white;
     padding: 0 16px;
     min-height: 44px;
-    border-radius: 12px;
+    border-radius: var(--control);
 }
 button, .action, a.primary {
     cursor: pointer;
@@ -46,6 +49,7 @@ button, .action, a.primary {
 }
 button svg, .action svg, .back svg { width: 19px; height: 19px }
 button:hover, .action:hover, button.active { color: var(--blue); background: var(--tint) }
+button:not(:disabled):hover, .action:hover { border-color: #b6a9ec }
 button.plain { border: 0; padding: 0 6px; background: transparent; color: var(--blue) }
 .primary, a.primary { background: var(--blue); color: white; border: 0 }
 .primary:hover { background: #39229d; color: white }
@@ -63,7 +67,7 @@ main:focus { outline: none }
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
 }
-.panel, .record, .ticket { border: 1px solid var(--line); padding: 22px; border-radius: 16px }
+.panel, .record, .ticket { border: 1px solid var(--line); padding: 22px; border-radius: var(--radius) }
 .record { gap: 11px }
 .panel label { display: grid; gap: 6px }
 summary { cursor: pointer; font-weight: 700; padding-block: 12px }
@@ -134,10 +138,18 @@ form h2 { font-size: 22px }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
 label, legend { font-size: 14px; font-weight: 650 }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
-input, select { font-size: 16px; width: 100%; min-width: 0; padding: 8px; font-weight: 500 }
+input, select { font-size: 16px; width: 100%; min-width: 0; padding: 8px 11px; font-weight: 500 }
+input, select, textarea { border-color: #bbb9ca }
+input:hover, select:hover, textarea:hover { border-color: #827a9d }
+[type=date] { padding-inline: 8px; font-variant-numeric: tabular-nums }
 .check { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; margin-right: 14px }
 .check input { accent-color: var(--blue); min-height: 0; width: 19px; height: 19px; margin: 0 }
 [role=alert] { color: #9d3329 }
+.filter-dialog { padding-block: 0; scroll-padding-block: 72px; width: min(510px, 96vw) }
+.filter-dialog .row { position: sticky; z-index: 1; background: white; padding-block: 14px }
+.filter-dialog .row:first-child { top: 0; border-bottom: 1px solid var(--line) }
+.filter-actions { bottom: 0; border-top: 1px solid var(--line) }
+.filter-dialog .check { padding-right: 5px }
 
 .map { height: max(360px, 64dvh); border-radius: 16px }
 .map .pin {
@@ -170,7 +182,7 @@ input, select { font-size: 16px; width: 100%; min-width: 0; padding: 8px; font-w
 }
 @media (max-width: 620px) {
     .pair { grid-template-columns: minmax(0, 1fr) }
-    dialog, .panel, .ticket, .record { padding: 16px }
+    dialog, .panel, .ticket, .record { padding: var(--space) }
     header { gap: 8px }
     .userbar > a svg { display: none }
     .userbar { gap: 4px }
