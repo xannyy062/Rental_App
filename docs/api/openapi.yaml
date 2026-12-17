@@ -672,7 +672,7 @@ paths:
       parameters: [*catalogLimit, *catalogCursor]
       responses:
         '200':
-          description: Версии на рассмотрении; только для действующего модератора.
+          description: Версии на рассмотрении, кроме объявлений самого модератора.
           content:
             application/json:
               schema:
@@ -694,6 +694,7 @@ paths:
     post:
       operationId: decideListingModeration
       summary: Принять решение по версии объявления
+      description: Действующий модератор не может рассмотреть собственное объявление. Сервер вернёт 403.
       tags: [catalog]
       parameters:
         - *catalogId
