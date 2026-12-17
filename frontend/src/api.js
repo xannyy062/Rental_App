@@ -37,15 +37,24 @@ const problems = {
 export const account = shallowRef(null)
 let token = ''
 let renewing
+let generation = 0
+const identity = () => ({ 'X-Expected-Account': sessionStorage.getItem('signed-in') || '' })
 function forget() {
+    generation++
     token = ''
     account.value = null
     sessionStorage.removeItem('signed-in')
 }
 
 async function renew() {
-    renewing ??= post('auth/refresh').then(data => { token = data.access_token })
-        .catch(error => { forget(); throw error })
+    const started = generation
+    renewing ??= post('auth/refresh', undefined, identity()).then(data => {
+        if (generation === started) token = data.access_token
+    })
+        .catch(error => {
+            if (generation === started && [401, 403].includes(error.status)) forget()
+            throw error
+        })
         .finally(() => { renewing = null })
     return renewing
 }
@@ -53,6 +62,7 @@ async function renew() {
 export async function request(path, { method = 'GET', body, headers = {}, signal, blob = false } = {}) {
     const auth = !path.startsWith('auth/') && path !== 'accounts'
     const sent = auth && token
+    const started = generation
     const options = { method, headers: { ...headers } }
     if (sent) options.headers.Authorization = 'Bearer ' + sent
     if (body instanceof Blob) options.body = body
@@ -68,18 +78,21 @@ export async function request(path, { method = 'GET', body, headers = {}, signal
     }
     let response = await send()
     if (response.status === 401 && sent) {
-        if (sent === token) await renew()
-        if (!token) throw new Error('Войдите снова')
+        if (sent === token && started === generation) await renew()
+        if (!token || started !== generation) throw new Error('Войдите снова')
         options.headers.Authorization = 'Bearer ' + token
         response = await send()
     }
     if (!response.ok) {
         const error = await response.json().catch(() => ({}))
-        const code = error.type?.split('/').pop()
+        const code = typeof error?.type === 'string' ? error.type.split('/').pop() : ''
         if (code === 'credentials' && path !== 'auth/token') {
             throw Object.assign(new Error('Войдите снова'), { status: response.status })
         }
-        throw Object.assign(new Error(problems[code] || (response.status === 409
+        const wait = Number(response.headers.get('Retry-After'))
+        const retry = response.status === 429 && wait > 0 && wait <= 60
+            ? 'Слишком много попыток. Повторите через ' + wait + ' с.' : ''
+        throw Object.assign(new Error(retry || problems[code] || (response.status === 409
             ? 'Действие больше недоступно. Обновите данные.' : 'Сервис временно недоступен')), {
             status: response.status, code,
         })
@@ -95,19 +108,32 @@ export const getDetails = (id, signal) => request('listings/' + id, { signal })
 export const findListings = (query, signal) => request('listings?' + query, { signal })
 
 export async function login(credentials) {
-    token = (await post('auth/token', credentials)).access_token
-    account.value = await request('accounts/me')
-    sessionStorage.setItem('signed-in', '1')
+    const session = await post('auth/token', credentials)
+    generation++
+    token = session.access_token
+    try {
+        const profile = await request('accounts/me')
+        sessionStorage.setItem('signed-in', profile.id)
+        account.value = profile
+    } catch (error) {
+        forget()
+        throw error
+    }
 }
 export async function restore() {
-    if (!sessionStorage.getItem('signed-in')) return
+    const expected = sessionStorage.getItem('signed-in')
+    if (!expected) return
     try {
         await renew()
-        account.value = await request('accounts/me')
-    } catch { forget() }
+        const profile = await request('accounts/me')
+        if (profile.id !== expected) return forget()
+        account.value = profile
+    } catch { token = '' }
 }
 export async function logout() {
-    try { await request('auth/session', { method: 'DELETE' }) }
+    if (renewing) await renewing.catch(() => {})
+    if (!account.value) return
+    try { await request('auth/session', { method: 'DELETE', headers: identity() }) }
     catch (error) { if (error.status !== 401) throw error }
     forget()
 }

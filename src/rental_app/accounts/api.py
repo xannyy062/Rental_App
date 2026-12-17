@@ -93,12 +93,18 @@ def write_session(response: Response, session: Session) -> AccessResponse:
     return AccessResponse(access_token=session.access)
 
 
-def read_refresh(request: Request, allowed_origins: frozenset[str]) -> str:
+def check_origin(request: Request, allowed_origins: frozenset[str], *, required: bool) -> None:
     origin = request.headers.getlist("Origin")
+    if not origin and not required:
+        return
     if len(origin) != 1 or origin[0] not in allowed_origins:
         raise ApiProblemError("origin")
+
+
+def read_refresh(request: Request, allowed_origins: frozenset[str]) -> str:
+    check_origin(request, allowed_origins, required=True)
     value = request.cookies.get(COOKIE_NAME)
-    if not value:
+    if not value or len(value) > 4096:
         raise ApiProblemError("credentials")
     return value
 
@@ -124,9 +130,11 @@ def create_accounts_router(
 ) -> APIRouter:
     router = APIRouter(prefix="/v1", tags=["accounts"])
     limit = Limit()
+    registrations = Limit()
 
     @router.post("/accounts", status_code=201)
-    async def register(data: Registration, response: Response) -> AccountResponse:
+    async def register(data: Registration, request: Request, response: Response) -> AccountResponse:
+        registrations.check(request.client.host if request.client else "unknown")
         try:
             account = await get_service().register(
                 data.email, data.phone, data.display_name, data.password
@@ -144,6 +152,7 @@ def create_accounts_router(
 
     @router.post("/auth/token")
     async def login(data: Login, request: Request, response: Response) -> AccessResponse:
+        check_origin(request, allowed_origins, required=False)
         limit.check(request.client.host if request.client else "unknown")
         try:
             return write_session(response, await get_service().login(data.email, data.password))
@@ -157,7 +166,8 @@ def create_accounts_router(
         limit.check(request.client.host if request.client else "unknown")
         token = read_refresh(request, allowed_origins)
         try:
-            return write_session(response, await get_service().refresh(token))
+            session = await get_service().refresh(token, request.headers.get("X-Expected-Account"))
+            return write_session(response, session)
         except InvalidCredentialError:
             raise ApiProblemError("credentials") from None
         except AccountStoreError:
@@ -167,7 +177,7 @@ def create_accounts_router(
     async def logout(request: Request) -> Response:
         token = read_refresh(request, allowed_origins)
         try:
-            await get_service().logout(token)
+            await get_service().logout(token, request.headers.get("X-Expected-Account"))
         except InvalidCredentialError:
             raise ApiProblemError("credentials") from None
         except AccountStoreError:

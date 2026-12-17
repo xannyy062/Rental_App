@@ -18,7 +18,7 @@ watch(account, user => {
         catalog.visited = []
         catalog.trip = null
     }
-    if (!user && route.meta.access !== 'public') router.replace('/login')
+    if (!user && route.meta.access !== 'public') router.replace({ path: '/login', query: { next: route.fullPath } })
 })
 function leaveInspection(event) {
     if (!route.path.startsWith('/housing/') || event.target.closest('input, select, .map, dialog')) return
@@ -48,7 +48,7 @@ function close() {
             </template>
         </nav>
         <ChoiceRail />
-        <RouterLink to="/compare" class="compact" aria-label="Мой выбор"><Bookmark />{{ catalog.selection.length }}</RouterLink>
+        <RouterLink to="/compare" class="compact" :aria-label="'Мой выбор · ' + catalog.selection.length"><Bookmark />{{ catalog.selection.length }}</RouterLink>
         <div class="userbar">
             <RouterLink :to="account ? '/profile' : '/login'"><UserRound />{{ account ? 'Кабинет' : 'Войти' }}</RouterLink>
             <button ref="toggle" class="plain" aria-label="Меню" :aria-expanded="expanded"
@@ -74,6 +74,6 @@ function close() {
         </div>
     </header>
     <main tabindex="-1" @keydown.esc="leaveInspection" @click="expanded = false">
-        <RouterView :key="route.fullPath" />
+        <RouterView v-if="account || route.meta.access === 'public'" :key="route.fullPath" />
     </main>
 </template>

@@ -78,6 +78,13 @@ class Credentials:
             claims,
         )
 
+    def read_refresh(self, token: str, expected_account: str | None) -> TokenClaims:
+        claims = self.read(token, "refresh")
+        # A cookie is shared across tabs. An old tab must not rotate a new user's session.
+        if expected_account is not None and str(claims.account_id) != expected_account:
+            raise InvalidCredentialError
+        return claims
+
     def read(self, token: str, kind: TokenKind) -> TokenClaims:
         try:
             raw = jwt.decode(

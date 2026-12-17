@@ -44,6 +44,8 @@ const router = createRouter({
     },
 })
 router.beforeEach((to, from) => {
+    if (to.params.id && !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(to.params.id)) return '/'
+    if (to.params.type && !['listing', 'booking', 'account'].includes(to.params.type)) return '/'
     if (from.path === '/' && from.matched.length) {
         const catalog = useCatalog()
         const link = document.activeElement?.closest('.listing-link')
