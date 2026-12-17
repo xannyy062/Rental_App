@@ -183,6 +183,45 @@ def test_register_issue_rotate_and_revoke(accounts_client: tuple[str, TestClient
     asyncio.run(check_database())
 
 
+def test_shared_cookie_cannot_change_identity_on_renewal_or_logout(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    _, client = accounts_client
+    owner = client.post("/v1/accounts", json=REGISTRATION).json()["id"]
+    credentials = {k: REGISTRATION[k] for k in ("email", "password")}
+    denied = client.post(
+        "/v1/auth/token", json=credentials, headers={"Origin": "https://other.example.net"}
+    )
+    assert denied.status_code == 403
+    assert "set-cookie" not in denied.headers
+    verify_contract("/v1/auth/token", "POST", denied)
+    assert (
+        client.post("/v1/auth/token", json=credentials, headers={"Origin": ORIGIN}).status_code
+        == 200
+    )
+    stale = {"Origin": ORIGIN, "X-Expected-Account": str(uuid4())}
+    for method, path in (("POST", "refresh"), ("DELETE", "session")):
+        rejected = client.request(method, f"/v1/auth/{path}", headers=stale)
+        assert rejected.status_code == 401
+        assert "set-cookie" not in rejected.headers
+    matching = {"Origin": ORIGIN, "X-Expected-Account": owner}
+    assert client.post("/v1/auth/refresh", headers=matching).status_code == 200
+    assert client.delete("/v1/auth/session", headers=matching).status_code == 204
+
+
+def test_registration_has_a_separate_budget(accounts_client: tuple[str, TestClient]) -> None:
+    _, client = accounts_client
+    assert client.post("/v1/accounts", json=REGISTRATION).status_code == 201
+    for _ in range(9):
+        assert client.post("/v1/accounts", json=REGISTRATION).status_code == 409
+    limited = client.post("/v1/accounts", json=REGISTRATION)
+    verify_contract("/v1/accounts", "POST", limited)
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+    credentials = {k: REGISTRATION[k] for k in ("email", "password")}
+    assert client.post("/v1/auth/token", json=credentials).status_code == 200
+
+
 def test_auth_errors_are_redacted_and_requests_are_limited(
     accounts_client: tuple[str, TestClient],
 ) -> None:
@@ -274,6 +313,7 @@ def test_versioned_bookings_persist_and_scope_access(
     verify_contract("/v1/bookings/{id}", "GET", pending, identifier=first_body["id"])
     assert "private_address" not in pending.json()
     assert pending.json()["role"] == "tenant"
+    assert pending.json()["can_cancel"] is True
     asyncio.run(
         execute("UPDATE bookings SET status = 'CONFIRMED' WHERE id = $1::uuid", first_body["id"])
     )
@@ -1123,6 +1163,10 @@ def test_listing_submissions_hide_until_moderated(
     assert client.get(old_version, headers=reviewer).status_code == 404
     assert client.get(path).status_code == 404
     assert client.get(public_photo).status_code == 404
+    inventory = f"/v1/accounts/me/listings?listing_id={data['listing_id']}"
+    assert client.get(inventory, headers=owner).json()["items"][0]["cover_id"] == photo
+    assert client.get(inventory, headers=reviewer).json()["items"] == []
+    assert photo not in client.get("/v1/listings").text
     review_photo = f"{old_version}/photos/{photo}"
     assert client.get(review_photo).status_code == 401
     assert client.get(review_photo, headers=owner).headers["content-type"] == "image/jpeg"
@@ -1169,6 +1213,10 @@ def test_listing_submissions_hide_until_moderated(
     version = client.get(path)
     verify_contract("/v1/listings/{id}", "GET", version, identifier=data["listing_id"])
     assert version.json()["photo_ids"] == [photo]
+    cards = client.get("/v1/listings")
+    verify_contract("/v1/listings", "GET", cards)
+    assert cards.json()["items"][0]["photo_ids"] == [photo]
+    assert neighbor_photo.json()["id"] not in cards.text
     assert version.json()["amenity_codes"] == ["wifi"]
     assert "17342" not in version.text
     public = client.get(public_photo)

@@ -13,12 +13,53 @@ from rental_app.bookings.domain.errors import (
     PermissionDenied,
 )
 from rental_app.bookings.domain.models import Booking, RentalTerms
-from rental_app.bookings.domain.rules import calculate_price, response_deadline, stay_times
+from rental_app.bookings.domain.rules import (
+    calculate_price,
+    can_cancel,
+    response_deadline,
+    stay_times,
+)
 from rental_app.bookings.domain.values import BookingStatus, DateRange, Money, RentalType
 
 
 def period(start: str, end: str) -> DateRange:
     return DateRange(date.fromisoformat(start), date.fromisoformat(end))
+
+
+@pytest.mark.parametrize(
+    ("status", "tenant", "remaining_hours", "until_deadline", "allowed"),
+    [
+        ("PENDING", True, 1, 1, True),
+        ("PENDING", False, 48, 1, False),
+        ("PENDING", True, 48, 0, False),
+        ("CONFIRMED", False, 24, 1, True),
+        ("PAID", True, 24, 0, False),
+        ("SIGNED", True, 24, -1, True),
+        ("SIGNED", False, 23, -1, False),
+        ("COMPLETED", True, 48, 1, False),
+    ],
+)
+def test_participant_cancellation_window(
+    status: str, tenant: bool, remaining_hours: int, until_deadline: int, allowed: bool
+) -> None:
+    now = datetime(2032, 1, 1, tzinfo=UTC)
+    assert (
+        can_cancel(
+            status,
+            is_tenant=tenant,
+            instant=now,
+            deadline=now + timedelta(hours=until_deadline),
+            checkin=now + timedelta(hours=remaining_hours),
+        )
+        is allowed
+    )
+
+
+def test_booking_amount_fits_settlement_precision() -> None:
+    limit = Money(Decimal("999999999999.99"))
+    assert calculate_price(period("2032-01-01", "2032-01-02"), "daily", limit) == limit
+    with pytest.raises(InvalidTariffError):
+        calculate_price(period("2032-01-01", "2032-01-03"), "daily", limit)
 
 
 def test_period_counts_calendar_nights_and_compares_by_value() -> None:
