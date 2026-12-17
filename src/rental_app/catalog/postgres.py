@@ -228,6 +228,15 @@ class CatalogPostgres:
     async def public(self, identifier: UUID) -> Record | None:
         return await self.connection.fetchrow(PUBLIC_DETAILS, identifier)
 
+    async def preview(self, identifier: UUID) -> Record | None:
+        return await self.connection.fetchrow(
+            f"""
+            WITH current AS ({CURRENT_LISTING})
+            SELECT id, public_address AS address, {PUBLIC_PHOTOS} FROM current WHERE id = $1
+            """,
+            identifier,
+        )
+
     async def geocoding(self, query: str, limit: int) -> list[Record]:
         return await self.connection.fetch(GEO_MATCHES, query, limit)
 

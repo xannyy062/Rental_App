@@ -39,6 +39,7 @@ from rental_app.bookings.v1_history import (
     WrongBookingStateError,
 )
 from rental_app.bookings.v1_storage import PostgresBookingQueries
+from rental_app.catalog.postgres import CatalogPostgres
 from rental_app.contracts.postgres import PostgresContracts
 
 type BookingRole = Literal["tenant", "landlord"]
@@ -106,6 +107,12 @@ class ContractMetadata(BaseModel):
     final: PdfProgress | None
 
 
+class ListingPreview(BaseModel):
+    id: UUID
+    address: str
+    photo_ids: list[UUID]
+
+
 class BookingDetails(BookingSummary):
     role: BookingRole
     can_cancel: bool
@@ -115,6 +122,7 @@ class BookingDetails(BookingSummary):
     rental_type: RentalType
     rental_rules: str
     private_address: str | None = None
+    public_listing: ListingPreview | None = None
 
 
 def summary_fields(row: Record) -> dict[str, object]:
@@ -205,6 +213,9 @@ def create_v1_bookings_router(
         try:
             async with connections() as connection:
                 row = await PostgresBookingQueries(connection).find(id, account.id)
+                preview = (
+                    await CatalogPostgres(connection).preview(row["listing_id"]) if row else None
+                )
         except (PostgresError, InterfaceError, OSError):
             raise ApiProblemError("unavailable") from None
         if row is None:
@@ -226,6 +237,7 @@ def create_v1_bookings_router(
                 "rental_type": row["rental_type"],
                 "rental_rules": row["rental_rules"],
                 "private_address": row["private_address"],
+                "public_listing": dict(preview) if preview else None,
             }
         )
 

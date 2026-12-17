@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import ListingPhoto from './ListingPhoto.vue'
 import { Check, Clock3 } from '@lucide/vue'
-import { account, getDetails, post, request } from './api'
+import { account, post, request } from './api'
 import { useCatalog } from './catalog'
 import { day, labels, money, poll, time, useTask } from './shared'
 
@@ -26,7 +26,7 @@ const pending = computed(() => booking.value?.status === 'PENDING')
 const signed = computed(() => signatures.value.some(entry => entry.side === booking.value.role))
 const files = computed(() => contract.value?.final ? ['INITIAL', 'FINAL'] : ['INITIAL'])
 const refreshing = ref(false)
-const publicListing = ref(null)
+const publicListing = computed(() => booking.value?.public_listing)
 const steps = ['Заявка', 'Оплата', 'Подписи', 'Договор']
 const step = computed(() => ['PENDING', 'CONFIRMED', 'PAID', 'SIGNED', 'COMPLETED'].indexOf(booking.value?.status))
 const next = computed(() => {
@@ -57,12 +57,7 @@ async function load() {
     contract.value = metadata
     signatures.value = receipts
 }
-onMounted(async () => {
-    await run(load)
-    if (!booking.value) return
-    // Current public photo is optional. Conditions always come from the booking.
-    publicListing.value = await getDetails(booking.value.listing_id).catch(() => null)
-})
+onMounted(() => run(load))
 poll(async () => {
     if (busy.value || refreshing.value || !booking.value) return
     if (!['PENDING', 'CONFIRMED', 'PAID', 'SIGNED'].includes(booking.value.status)
@@ -112,7 +107,13 @@ function download(kind) {
                 <div class="ticket stack">
                     <ListingPhoto v-if="publicListing?.photo_ids?.length" :item="publicListing" />
                     <small>Бронь № {{ id.slice(0, 8) }}</small>
-                    <RouterLink :to="'/housing/' + booking.listing_id">{{ booking.private_address || publicListing?.address || 'Посмотреть жильё' }}</RouterLink>
+                    <RouterLink v-if="publicListing" :to="'/housing/' + booking.listing_id">
+                        {{ booking.private_address || publicListing.address }}
+                    </RouterLink>
+                    <template v-else>
+                        <p v-if="booking.private_address">{{ booking.private_address }}</p>
+                        <small>Объявление больше не в каталоге</small>
+                    </template>
                     <p>{{ day(booking.start_date) }} — {{ day(booking.end_date) }} · {{ booking.rental_type === 'daily' ? 'Посуточно' : 'За месяц' }}</p>
                     <h2>Итого {{ money(booking.total_price) }}</h2>
                     <p>{{ booking.rental_rules }}</p>
