@@ -314,6 +314,7 @@ def test_versioned_bookings_persist_and_scope_access(
     assert "private_address" not in pending.json()
     assert pending.json()["role"] == "tenant"
     assert pending.json()["can_cancel"] is True
+    assert pending.json()["public_listing"]["address"] == "Demo Street 1"
     asyncio.run(
         execute("UPDATE bookings SET status = 'CONFIRMED' WHERE id = $1::uuid", first_body["id"])
     )
@@ -358,6 +359,13 @@ def test_versioned_bookings_persist_and_scope_access(
     assert page2.json()["next_cursor"] is None
     assert client.get(endpoint, headers=stranger, params={"cursor": cursor}).status_code == 422
     assert client.get(endpoint, headers=stranger).json() == {"items": [], "next_cursor": None}
+    asyncio.run(
+        execute("UPDATE listings SET moderator_hidden = true WHERE id = $1", intent["listing_id"])
+    )
+    hidden = client.get(location, headers=actor)
+    assert hidden.status_code == 200 and "public_listing" not in hidden.json()
+    assert hidden.json()["total_price"] == first_body["total_price"]
+    assert "private_address" in hidden.json()
 
 
 def test_v1_route_parity() -> None:
