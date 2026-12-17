@@ -30,6 +30,17 @@ def eventually[T](read: Callable[[], T], ready: Callable[[T], bool], seconds: in
         time.sleep(0.5)
 
 
+def wait_for_management(client: httpx.Client) -> None:
+    # An Erlang ping may succeed before HTTP management and durable queues recover.
+    def queue_status() -> int:
+        try:
+            return client.get(f"/api/queues/%2F/{QUEUE}.dlq").status_code
+        except httpx.TransportError:
+            return 0
+
+    eventually(queue_status, lambda status: status == 200, seconds=45)
+
+
 @pytest.mark.e2e
 @pytest.mark.parametrize("profile", ["smoke", "nfr02", "catalog"])
 def test_m12_durable_notifications(tmp_path: Path, profile: str) -> None:
@@ -314,6 +325,7 @@ def test_m12_durable_notifications(tmp_path: Path, profile: str) -> None:
                 with httpx.Client(
                     base_url=rabbit, auth=("rental", "rental_demo"), trust_env=False, timeout=10
                 ) as management:
+                    wait_for_management(management)
                     event = json.loads(
                         sql("""
                         SELECT jsonb_build_object('schema_version',1,'event_id',id,
@@ -434,6 +446,7 @@ def test_m12_durable_notifications(tmp_path: Path, profile: str) -> None:
                         trust_env=False,
                         timeout=10,
                     ) as restored:
+                        wait_for_management(restored)
                         saved_dlq = restored.post(
                             f"/api/queues/%2F/{QUEUE}.dlq/get",
                             json={
