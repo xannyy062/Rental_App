@@ -2198,6 +2198,17 @@ components:
           properties:
             role: {type: string, enum: [tenant, landlord]}
             can_cancel: {type: boolean, description: Возможность отмены участником на момент чтения.}
+            public_listing:
+              type: object
+              description: Текущее публичное объявление, если доступно. Условия сделки закреплены отдельно.
+              additionalProperties: false
+              required: [id, address, photo_ids]
+              properties:
+                id: {$ref: '#/components/schemas/UUID'}
+                address: {type: string}
+                photo_ids:
+                  type: array
+                  items: {$ref: '#/components/schemas/UUID'}
             total_price: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
             currency: {type: string, const: RUB}
             deadline_at: {type: string, format: date-time}
