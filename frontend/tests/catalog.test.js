@@ -1,6 +1,29 @@
 import { expect, test } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useCatalog, defaults, filterError, located, price, searchParams } from '../src/catalog'
+import { useCatalog, defaults, filterError, located, price, searchParams, earliestCheckin, nextDay } from '../src/catalog'
+import { listingError } from '../src/listing'
+
+test('check-in switches to the next Omsk day at 14:00, including leap day', () => {
+    expect(earliestCheckin(new Date('2032-02-29T07:59:59Z'))).toBe('2032-02-29')
+    expect(earliestCheckin(new Date('2032-02-29T08:00:00Z'))).toBe('2032-03-01')
+    expect(nextDay('2032-12-31')).toBe('2033-01-01')
+    expect(nextDay('2032-02-31')).toBe('')
+    expect(filterError({ start_date: '2032-02-31', end_date: '2032-03-06' })).toBeTruthy()
+    expect(filterError({ min_rate: 'invalid' })).toBeTruthy()
+})
+
+test('editor handles adjacent periods, zero rates and incomplete coordinates', () => {
+    const data = { latitude: 0, longitude: 0, photo_ids: ['id'], availability: [
+        { start: '2032-01-05', end: '2032-01-09' }, { start: '2032-01-02', end: '2032-01-05' },
+    ] }
+    const rates = { daily: '1299,50', monthly: '' }
+    expect(listingError(data, rates)).toBe('')
+    expect(listingError(data, { daily: '0,00' })).toBeTruthy()
+    expect(listingError({ ...data, longitude: null }, rates)).toBeTruthy()
+    expect(listingError({ ...data, photo_ids: [] }, rates)).toBeTruthy()
+    data.availability[1].end = '2032-01-06'
+    expect(listingError(data, rates)).toContain('пересекаются')
+})
 
 test('search sends only daily rentals and the page size by default', () => {
     expect(searchParams(defaults()).toString()).toBe('rental_type=daily&limit=12')

@@ -1,6 +1,26 @@
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 
+test('a stale tab never restores another profile from a shared cookie', async ({ page, context }) => {
+    const second = await context.newPage()
+    for (const [tab, name] of [[page, 'Первый гость'], [second, 'Второй гость']]) {
+        await tab.goto('/register')
+        await tab.getByLabel('Имя').fill(name)
+        await tab.getByLabel('Телефон').fill('00000000000')
+        await tab.getByLabel('Электронная почта').fill(randomUUID() + '@example.net')
+        await tab.getByLabel('Пароль').fill(randomUUID())
+        await tab.getByRole('button', { name: 'Зарегистрироваться' }).click()
+        await expect(tab.getByRole('heading', { name })).toBeVisible()
+    }
+    const refusal = page.waitForResponse(/auth\/refresh/)
+    await page.reload()
+    expect((await refusal).status()).toBe(401)
+    await expect(page.getByRole('heading', { name: 'Вход' })).toBeVisible()
+    await second.reload()
+    await expect(second.getByRole('heading', { name: 'Второй гость' })).toBeVisible()
+    await second.close()
+})
+
 test('register, rotate session, check role guard, withdraw and sign out', async ({ page }) => {
     await page.goto('/bookings')
     await expect(page.getByRole('heading', { name: 'Вход' })).toBeVisible()

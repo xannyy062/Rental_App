@@ -4,6 +4,35 @@ async function fits(page) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 }
 
+test('catalog includes covers, switches tariff units and clears an individual filter', async ({ page }) => {
+    const details = []
+    page.on('request', request => {
+        if (/\/v1\/listings\/[\da-f-]+$/.test(request.url())) details.push(request.url())
+    })
+    const button = name => page.getByRole('button', { name, exact: true })
+    await page.goto('/')
+    await expect(page.locator('article img').first()).toBeVisible()
+    const cycle = button('Следующее фото').first()
+    await cycle.focus()
+    await cycle.press('Enter')
+    await expect(page.locator('article .counter').first()).toContainText('2 /')
+    await button('Цена').click()
+    await page.getByLabel('До, ₽ за ночь').fill('5000')
+    await button('Найти жильё').click()
+    await expect(page.locator('article').first()).toBeVisible()
+    const next = page.waitForRequest(/listings\?.*rental_type=monthly/)
+    await button('Надолго').click()
+    expect((await next).url()).not.toContain('max_rate')
+    await expect(page.locator('article').first()).toContainText('за месяц')
+    await button('Фильтры').click()
+    await page.getByLabel('Количество комнат').fill('2')
+    await button('Найти жильё').click()
+    await page.getByRole('button', { name: /Убрать фильтр/ }).click()
+    await expect(page.locator('article').first()).toContainText('за месяц')
+    await fits(page)
+    expect(details).toEqual([])
+})
+
 test('daily listings, filters, map and empty results on the local API', async ({ page }, info) => {
     const errors = []
     page.on('pageerror', error => errors.push(error.message))

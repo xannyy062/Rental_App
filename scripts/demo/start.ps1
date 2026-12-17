@@ -45,9 +45,11 @@ try {
         Invoke-DemoNpm test
         Invoke-DemoNpm run build
         Invoke-DemoNpm run e2e -- catalog.spec.js selection.spec.js journey.spec.js
-        # A separate window avoids exhausting the ten logins/refreshes per minute.
-        Start-Sleep -Seconds 60
-        Invoke-DemoNpm run e2e -- session.spec.js
+        # Six login/refresh requests per project. Keep the real ten-per-minute limit.
+        foreach ($viewport in 'desktop', 'mobile') {
+            Start-Sleep -Seconds 60
+            Invoke-DemoNpm run e2e -- session.spec.js "--project=$viewport"
+        }
     } else {
         $accounts
     }
