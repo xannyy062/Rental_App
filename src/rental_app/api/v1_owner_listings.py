@@ -35,6 +35,7 @@ class Amenities(BaseModel):
 
 class OwnedListing(BaseModel):
     id: UUID
+    cover_id: UUID | None
     visibility: str
     created_at: datetime
     version_id: UUID
@@ -114,13 +115,19 @@ def create_owner_listings_router(
         return Amenities(items=[Amenity.model_validate(dict(row)) for row in rows])
 
     @router.get("/accounts/me/listings")
-    async def listings(request: Request, limit: Limit = 20, cursor: Cursor = None) -> OwnerListings:
+    async def listings(
+        request: Request, limit: Limit = 20, cursor: Cursor = None, listing_id: UUID | None = None
+    ) -> OwnerListings:
         owner = await active_owner(request)
         scope = f"owner-listings:{owner}"
+        if listing_id is not None:
+            scope += f":{listing_id}"
         position = None if cursor is None else cursors.read(scope, cursor)
         try:
             async with connections() as connection:
-                rows = await PostgresOwnerListings(connection).listings(owner, position, limit + 1)
+                rows = await PostgresOwnerListings(connection).listings(
+                    owner, position, limit + 1, listing_id
+                )
         except (PostgresError, InterfaceError, OSError):
             raise ApiProblemError("unavailable") from None
         items = [OwnedListing.model_validate(dict(row)) for row in rows[:limit]]

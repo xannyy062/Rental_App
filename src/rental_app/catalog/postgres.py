@@ -61,14 +61,18 @@ PUBLIC_CATALOG_FILTER = """
         AND ($8::timestamptz IS NULL OR (created_at, id) < ($8, $9))
     ORDER BY created_at DESC, id DESC LIMIT $12
 """
+PUBLIC_PHOTOS = """
+    ARRAY(SELECT photo_id FROM listing_photos WHERE listing_version_id = current.version_id
+          ORDER BY position) AS photo_ids
+"""
 # Same PostgreSQL eligibility and cursor; only the immutable projection is deferred.
 PUBLIC_CANDIDATES = f"""
-    WITH current AS ({CURRENT_LISTING}) SELECT current.* FROM current
+    WITH current AS ({CURRENT_LISTING}) SELECT current.*, {PUBLIC_PHOTOS} FROM current
     {PUBLIC_CATALOG_FILTER}
 """
 PUBLIC_CATALOG = f"""
     WITH current AS ({CURRENT_LISTING})
-    SELECT current.*, ({PUBLIC_TARIFFS}) AS tariffs FROM current
+    SELECT current.*, {PUBLIC_PHOTOS}, ({PUBLIC_TARIFFS}) AS tariffs FROM current
     {PUBLIC_CATALOG_FILTER}
 """
 VERSION_TARIFFS = """
@@ -83,8 +87,7 @@ VERSION_TARIFFS = """
 PUBLIC_DETAILS = f"""
     WITH current AS ({CURRENT_LISTING})
     SELECT current.*, ({PUBLIC_TARIFFS}) AS tariffs,
-        ARRAY(SELECT photo_id FROM listing_photos WHERE listing_version_id = current.version_id
-              ORDER BY position) AS photo_ids,
+        {PUBLIC_PHOTOS},
         ARRAY(SELECT a.code FROM listing_amenities AS la JOIN amenities AS a ON a.id = la.amenity_id
               WHERE la.listing_version_id = current.version_id ORDER BY a.code) AS amenity_codes
     FROM current WHERE current.id = $1

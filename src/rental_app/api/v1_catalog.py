@@ -44,6 +44,7 @@ class Tariff(BaseModel):
 
 class PublicListing(BaseModel):
     id: UUID
+    photo_ids: list[UUID]
     address: str
     district: str
     rooms: int
@@ -55,7 +56,6 @@ class PublicListing(BaseModel):
 
 
 class PublicListingDetails(PublicListing):
-    photo_ids: list[UUID]
     amenity_codes: list[str]
 
 
@@ -120,6 +120,7 @@ def public_listing(row: Record, tariffs: str | None) -> PublicListing:
         {
             "id": row["id"],
             "address": row["public_address"],
+            "photo_ids": row["photo_ids"],
             "district": row["district"],
             "rooms": row["rooms"],
             "description": row["description"],
@@ -257,7 +258,6 @@ def create_catalog_router(
             raise ApiProblemError("not-found")
         return PublicListingDetails(
             **public_listing(row, row["tariffs"]).model_dump(),
-            photo_ids=row["photo_ids"],
             amenity_codes=row["amenity_codes"],
         )
 

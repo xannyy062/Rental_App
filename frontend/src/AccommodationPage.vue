@@ -46,13 +46,8 @@ const picture = photo => '/v1/' + path + '/photos/' + photo
 
 async function ownsListing() {
     if (!account.value || !active.value) return false
-    let cursor = ''
-    do {
-        const page = await request('accounts/me/listings?limit=100' + cursor)
-        if (page.items.some(entry => entry.id === id)) return true
-        cursor = page.next_cursor && '&cursor=' + encodeURIComponent(page.next_cursor)
-    } while (cursor)
-    return false
+    const page = await request('accounts/me/listings?listing_id=' + id)
+    return page.items.some(entry => entry.id === id)
 }
 
 async function load() {
