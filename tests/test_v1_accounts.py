@@ -1206,6 +1206,17 @@ def test_listing_submissions_hide_until_moderated(
     invalid_period = details | {"availability": [{"start": "2032-01-15", "end": "2032-01-10"}]}
     assert client.post(f"{path}/versions", headers=owner, json=invalid_period).status_code == 422
     assert client.post(f"{path}/versions", headers=reviewer, json=details).status_code == 404
+    asyncio.run(
+        execute(
+            "UPDATE accounts SET is_moderator = true WHERE email = $1", "listing-owner@example.net"
+        )
+    )
+    assert data["id"] not in client.get(queue, headers=owner).text
+    self_review = client.post(
+        f"{old_version}/moderation-decisions", headers=owner, json={"outcome": "APPROVED"}
+    )
+    assert self_review.status_code == 403
+    assert client.get(path).status_code == 404
     decision = client.post(
         f"{old_version}/moderation-decisions", headers=reviewer, json={"outcome": "APPROVED"}
     )

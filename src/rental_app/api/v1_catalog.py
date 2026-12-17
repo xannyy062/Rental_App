@@ -323,7 +323,7 @@ def create_catalog_router(
         position = None if cursor is None else cursors.read(scope, cursor)
         try:
             async with connections() as connection:
-                rows = await CatalogPostgres(connection).pending(position, limit + 1)
+                rows = await CatalogPostgres(connection).pending(actor.id, position, limit + 1)
         except (PostgresError, InterfaceError, OSError):
             raise ApiProblemError("unavailable") from None
         candidates = [Candidate.model_validate(dict(row)) for row in rows[:limit]]

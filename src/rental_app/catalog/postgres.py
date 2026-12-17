@@ -135,7 +135,7 @@ QUEUE = """
            ) AS possible_duplicate
     FROM listing_versions AS v JOIN listings AS l ON l.id = v.listing_id
     JOIN rental_units AS r ON r.id = l.availability_unit_id
-    WHERE v.moderation_status = 'PENDING_REVIEW'
+    WHERE v.moderation_status = 'PENDING_REVIEW' AND l.landlord_id <> $4
         AND v.version_number = (
             SELECT max(n.version_number) FROM listing_versions n WHERE n.listing_id = l.id
         )
@@ -144,7 +144,8 @@ QUEUE = """
 """
 CHECK_MODERATOR = "SELECT status, is_moderator FROM accounts WHERE id = $1 FOR SHARE"
 TARGET = """
-    SELECT v.moderation_status, l.moderator_hidden, l.account_hidden, owner.status AS owner_status,
+    SELECT v.moderation_status, l.landlord_id, l.moderator_hidden, l.account_hidden,
+           owner.status AS owner_status,
            v.version_number = (
                SELECT max(n.version_number) FROM listing_versions n WHERE n.listing_id = l.id
            ) AS latest
@@ -237,9 +238,11 @@ class CatalogPostgres:
     async def free(self, identifier: UUID, start: date, end: date) -> list[Record]:
         return await self.connection.fetch(FREE_WINDOWS, identifier, start, end)
 
-    async def pending(self, cursor: tuple[datetime, UUID] | None, limit: int) -> list[Record]:
+    async def pending(
+        self, actor: UUID, cursor: tuple[datetime, UUID] | None, limit: int
+    ) -> list[Record]:
         stamp, identifier = (None, None) if cursor is None else cursor
-        return await self.connection.fetch(QUEUE, stamp, identifier, limit)
+        return await self.connection.fetch(QUEUE, stamp, identifier, limit, actor)
 
     async def decide(
         self, listing: UUID, version: UUID, actor: UUID, outcome: str, reason: str | None
@@ -255,6 +258,8 @@ class CatalogPostgres:
             target = await self.connection.fetchrow(TARGET, listing, version)
             if target is None:
                 raise MissingListingVersionError
+            if target["landlord_id"] == actor:
+                raise ModeratorRequiredError
             visibility = ReviewState(
                 str(target["moderation_status"]),
                 bool(target["latest"]),
