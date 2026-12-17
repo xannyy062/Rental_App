@@ -21,6 +21,7 @@ from rental_app.bookings.domain.errors import (
     InvalidTariffError,
     PermissionDenied,
 )
+from rental_app.bookings.domain.rules import can_cancel
 from rental_app.bookings.domain.values import BookingStatus, RentalType
 from rental_app.bookings.ports import BookingStoreError
 from rental_app.bookings.services.booking_service import ListingUnavailableError
@@ -107,6 +108,7 @@ class ContractMetadata(BaseModel):
 
 class BookingDetails(BookingSummary):
     role: BookingRole
+    can_cancel: bool
     total_price: str
     currency: Literal["RUB"]
     deadline_at: datetime
@@ -211,6 +213,13 @@ def create_v1_bookings_router(
             {
                 **summary_fields(row),
                 "role": row["role"],
+                "can_cancel": can_cancel(
+                    row["status"],
+                    is_tenant=row["role"] == "tenant",
+                    instant=row["instant"],
+                    deadline=row["deadline_at"],
+                    checkin=row["checkin_at"],
+                ),
                 "total_price": format(row["total_price"], ".2f"),
                 "currency": row["currency"],
                 "deadline_at": row["deadline_at"],

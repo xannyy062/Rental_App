@@ -12,6 +12,17 @@ CHECKOUT_TIME = time(12)
 RESPONSE_WINDOW = timedelta(hours=24)
 
 
+def can_cancel(
+    status: str, *, is_tenant: bool, instant: datetime, deadline: datetime, checkin: datetime
+) -> bool:
+    """Ordinary cancellation by an existing participant, including the 24-hour boundary."""
+    if status in {"PENDING", "CONFIRMED", "PAID"} and instant >= deadline:
+        return False
+    if status == "PENDING":
+        return is_tenant
+    return status in {"CONFIRMED", "PAID", "SIGNED"} and checkin - instant >= timedelta(hours=24)
+
+
 def require_distinct_parties(tenant_id: UUID, landlord_id: UUID) -> None:
     if tenant_id == landlord_id:
         raise PermissionDenied()

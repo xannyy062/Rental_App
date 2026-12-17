@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from asyncpg import Connection, Record
 
 from rental_app.booking_events import enqueue_booking_event
+from rental_app.bookings.domain.rules import can_cancel
 from rental_app.bookings.ports import BookingStoreError
 from rental_app.bookings.v1_history import (
     BookingNotFoundError,
@@ -180,16 +181,16 @@ class BookingPayments:
             expired = await self.expire(booking, instant)
             if expired is not None:
                 return SettlementResult(expired, expired=True)
-            match booking["status"]:
-                case "PENDING" if actor == booking["tenant_id"]:
-                    pass
-                case "CONFIRMED" | "PAID" | "SIGNED":
-                    if booking["checkin_at"] - instant < timedelta(hours=24):
-                        raise WrongBookingStateError
-                    if reason is None:
-                        raise CancellationReasonRequiredError
-                case _:
-                    raise WrongBookingStateError
+            if not can_cancel(
+                booking["status"],
+                is_tenant=actor == booking["tenant_id"],
+                instant=instant,
+                deadline=booking["deadline_at"],
+                checkin=booking["checkin_at"],
+            ):
+                raise WrongBookingStateError
+            if booking["status"] != "PENDING" and reason is None:
+                raise CancellationReasonRequiredError
             row = await self.end_without_checkin(booking, "CANCELLED", instant, actor, reason)
             return SettlementResult(row)
 

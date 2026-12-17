@@ -24,8 +24,6 @@ const { busy, error, notice, run } = useTask()
 const tenant = computed(() => booking.value?.role === 'tenant')
 const pending = computed(() => booking.value?.status === 'PENDING')
 const signed = computed(() => signatures.value.some(entry => entry.side === booking.value.role))
-const canCancel = computed(() => pending.value ? tenant.value :
-    ['CONFIRMED', 'PAID', 'SIGNED'].includes(booking.value.status) && !history.value?.checked_in_at)
 const files = computed(() => contract.value?.final ? ['INITIAL', 'FINAL'] : ['INITIAL'])
 const refreshing = ref(false)
 const publicListing = ref(null)
@@ -174,7 +172,7 @@ function download(kind) {
                 <p v-for="entry in history.items" :key="entry.id">{{ time(entry.created_at) }} · {{ labels[entry.new_status] }} {{ entry.reason }}</p>
                 <p v-if="history.checked_in_at">Заселение · {{ time(history.checked_in_at) }}</p>
             </details>
-            <details v-if="canCancel">
+            <details v-if="booking.can_cancel">
                 <summary>Отмена брони</summary>
                 <form @submit.prevent="change('cancellation', { reason: reason || null })">
                     <p v-if="!pending">Отменить можно не позднее чем за 24 часа до заезда. Удержанная сумма вернётся полностью.</p>
