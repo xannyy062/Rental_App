@@ -261,6 +261,13 @@ paths:
         '400': {description: Некорректный JSON., content: *problemContent}
         '409': {description: Email уже зарегистрирован., content: *problemContent}
         '422': {description: Невалидные поля., content: *problemContent}
+        '429': &authRateLimit
+          description: Превышен лимит обращений.
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+              example: 30
+          content: *problemContent
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/accounts/me:
@@ -305,14 +312,9 @@ paths:
               example: {access_token: mock-jwt, token_type: Bearer, expires_in: 900}
         '400': {description: Некорректный JSON., content: *problemContent}
         '401': {description: Неверные учётные данные., content: *problemContent}
+        '403': {description: Передан недопустимый Origin., content: *problemContent}
         '422': {description: Невалидные поля., content: *problemContent}
-        '429': &authRateLimit
-          description: Превышен лимит обращений.
-          headers:
-            Retry-After:
-              schema: {type: integer, minimum: 1}
-              example: 30
-          content: *problemContent
+        '429': *authRateLimit
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/auth/refresh:
@@ -330,6 +332,11 @@ paths:
           description: Разрешённый источник cookie-запроса.
           schema: {type: string, format: uri}
           example: https://rental.example.net
+        - &expectedAccount
+          name: X-Expected-Account
+          in: header
+          description: UUID профиля вкладки. При несовпадении с cookie сервер возвращает 401 без изменения сессии.
+          schema: {$ref: '#/components/schemas/UUID'}
       responses:
         '200': *tokenResponse
         '401': {description: Нет действительного refresh-токена., content: *problemContent}
@@ -344,7 +351,7 @@ paths:
       tags: [accounts]
       security:
         - refreshCookie: []
-      parameters: [*originParameter]
+      parameters: [*originParameter, *expectedAccount]
       responses:
         '204':
           description: Refresh отозван, access истечёт в конце своего срока.
@@ -1452,7 +1459,10 @@ paths:
       operationId: listMyListings
       summary: Получить собственные объявления всех состояний
       tags: [catalog]
-      parameters: [*catalogLimit, *catalogCursor]
+      parameters:
+        - *catalogLimit
+        - *catalogCursor
+        - {name: listing_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
       responses:
         '200':
           description: Страница объявлений текущего владельца.
@@ -2186,6 +2196,7 @@ components:
           required: [total_price, currency, deadline_at, rental_type, rental_rules]
           properties:
             role: {type: string, enum: [tenant, landlord]}
+            can_cancel: {type: boolean, description: Возможность отмены участником на момент чтения.}
             total_price: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
             currency: {type: string, const: RUB}
             deadline_at: {type: string, format: date-time}
@@ -2455,6 +2466,7 @@ components:
       additionalProperties: false
       required: [id, visibility, created_at, version_id, version_number, moderation_status, address]
       properties:
+        cover_id: {type: [string, 'null'], format: uuid}
         id: {$ref: '#/components/schemas/UUID'}
         visibility: {type: string}
         created_at: {type: string, format: date-time}
