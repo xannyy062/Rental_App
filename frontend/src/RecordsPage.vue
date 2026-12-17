@@ -13,19 +13,19 @@ const endpoints = {
     '/owner': 'accounts/me/listings', '/bookings': 'bookings?role=' + role,
     '/chat': 'conversations', '/notifications': 'notifications', '/complaints': 'complaints',
 }
-const { rows, cursor, load, fetchPage, busy, error, notice, run } = usePage(endpoints[page])
+const { rows, cursor, load, busy, error, notice, run } = usePage(endpoints[page])
 function visibility(row) {
     run(async () => {
         const action = row.visibility === 'PUBLISHED' ? 'hide' : 'restore'
-        await post('listings/' + row.id + '/visibility', { action })
+        const result = await post('listings/' + row.id + '/visibility', { action })
         catalog.items = []
-        await fetchPage()
+        row.visibility = result.visibility
     }, 'Видимость обновлена')
 }
 </script>
 <template>
     <section class="stack workspace">
-        <div class="row">
+        <div class="row record-heading">
             <h1 v-if="page === '/owner'">Моё <em>жильё</em></h1>
             <h1 v-else>{{ route.meta.title }}</h1>
             <RouterLink v-if="page === '/owner'" to="/owner/new" class="primary">Добавить объявление</RouterLink>
@@ -39,9 +39,12 @@ function visibility(row) {
         <div :class="page === '/owner' ? 'portfolio' : 'stack'">
             <div v-for="row in rows" :key="row.id" class="record">
                 <template v-if="page === '/owner'">
-                    <OwnerCover v-if="row.visibility === 'PUBLISHED' && row.moderation_status === 'APPROVED'" :id="row.id" />
+                    <OwnerCover :row="row" />
                     <h2>{{ row.address }}</h2>
-                    <p>Версия {{ row.version_number }} · {{ labels[row.moderation_status] }} · {{ labels[row.visibility] }}</p>
+                    <div class="actions">
+                        <span class="state" :class="row.moderation_status">{{ labels[row.moderation_status] }}</span>
+                        <small>Версия {{ row.version_number }} · {{ labels[row.visibility] }}</small>
+                    </div>
                     <div class="actions">
                         <RouterLink class="action" :to="'/owner/' + row.id">Редактировать</RouterLink>
                         <RouterLink v-if="row.visibility === 'PUBLISHED'" :to="'/housing/' + row.id">Открыть</RouterLink>

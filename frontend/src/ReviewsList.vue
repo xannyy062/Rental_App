@@ -18,6 +18,7 @@ onMounted(load)
     <section class="stack">
         <h2>{{ title }}</h2>
         <TaskState :busy="busy" :error="error" />
+        <button v-if="error && !reviews" @click="load">Повторить загрузку отзывов</button>
         <template v-if="reviews">
             <p v-if="reviews.review_count">Средняя оценка {{ reviews.average_rating.toLocaleString('ru') }} из 5</p>
             <p v-else>Отзывов пока нет</p>

@@ -1,16 +1,17 @@
 <script setup>
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { getAmenities, post, request } from './api'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { account, getAmenities, post, request } from './api'
 import { useCatalog } from './catalog'
 import { labels, time, usePage, useTask } from './shared'
 import ProtectedImage from './ProtectedImage.vue'
+import { listingError } from './listing'
 
 const id = useRoute().params.id
 const router = useRouter()
 const catalog = useCatalog()
 const path = 'listings/' + id + '/versions'
-const history = id ? usePage('accounts/me/listings/' + id + '/versions') : null
+const history = id ? usePage('accounts/me/listings/' + id + '/versions', { immediate: false }) : null
 const { busy, error, run } = useTask()
 const ready = ref(false)
 const preview = ref(null)
@@ -25,27 +26,63 @@ const previews = new Map()
 const query = ref('')
 const matches = ref(null)
 
-onMounted(() => run(async () => {
-    directory.value = (await getAmenities()).items
-    if (id) {
-        const latest = await request('accounts/me/listings/' + id + '/versions?limit=1')
-        version.value = path + '/' + latest.items[0].id
-        const { fields } = await request(version.value + '?include_fields=true')
-        const { tariffs, ...rest } = fields
-        Object.assign(data, rest)
-        for (const tariff of tariffs) rates[tariff.type] = tariff.rate
+let initial
+const snapshot = () => JSON.stringify([address, data, rates])
+const dirty = () => account.value && ready.value && initial !== snapshot()
+function warn(event) {
+    if (dirty()) {
+        event.preventDefault()
+        event.returnValue = true
     }
-    ready.value = true
-}))
-onUnmounted(() => previews.forEach(url => URL.revokeObjectURL(url)))
+}
+onBeforeRouteLeave(() => !dirty() || window.confirm('Выйти из редактора? Несохранённые изменения пропадут.'))
+function load() {
+    return run(async () => {
+        directory.value = (await getAmenities()).items
+        if (id) {
+            await history.fetchPage()
+            const latest = history.rows.value[0]
+            if (!latest) throw new Error('Не удалось найти версию объявления.')
+            version.value = path + '/' + latest.id
+            const { fields } = await request(version.value + '?include_fields=true')
+            const { tariffs, ...rest } = fields
+            Object.assign(data, rest)
+            for (const tariff of tariffs) rates[tariff.type] = tariff.rate
+        }
+        initial = snapshot()
+        ready.value = true
+    })
+}
+onMounted(() => {
+    window.addEventListener('beforeunload', warn)
+    load()
+})
+const controller = new AbortController()
+onUnmounted(() => {
+    window.removeEventListener('beforeunload', warn)
+    controller.abort()
+    previews.forEach(url => URL.revokeObjectURL(url))
+})
+function removePhoto(photo, index) {
+    if (previews.has(photo)) {
+        URL.revokeObjectURL(previews.get(photo))
+        previews.delete(photo)
+    }
+    data.photo_ids.splice(index, 1)
+}
 
 function upload(event) {
     const files = Array.from(event.target.files)
     event.target.value = ''
     run(async () => {
         if (data.photo_ids.length + files.length > 10) throw new Error('Можно добавить до 10 фото')
+        if (files.some(file => !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))) {
+            throw new Error('Для фотографий подходят только JPEG, PNG и WebP.')
+        }
+        if (files.some(file => file.size > 5 * 1024 * 1024)) throw new Error('Выберите файлы до 5 МБ каждый.')
         for (const file of files) {
-            const photo = await post('uploads', file)
+            const photo = await request('uploads', { method: 'POST', body: file, signal: controller.signal })
+            if (controller.signal.aborted) return
             previews.set(photo.id, URL.createObjectURL(file))
             data.photo_ids.push(photo.id)
         }
@@ -58,23 +95,25 @@ function findAddress() {
 }
 function submit() {
     run(async () => {
+        const problem = listingError(data, rates)
+        if (problem) throw new Error(problem)
         const tariffs = Object.entries(rates).filter(([, rate]) => rate !== '').map(([type, value]) => {
             const [rubles, coins = ''] = value.split(/[.,]/)
             return { type, rate: rubles + '.' + coins.padEnd(2, '0') }
         })
-        if (!tariffs.length) throw new Error('Укажите хотя бы один тариф')
-        if (!data.photo_ids.length) throw new Error('Добавьте хотя бы одно фото')
         const payload = { ...data, tariffs, latitude: data.latitude === '' ? null : data.latitude,
             longitude: data.longitude === '' ? null : data.longitude }
         if (!id) payload.address = address
+        const submitted = snapshot()
         await post(id ? path : 'listings', payload)
+        initial = submitted
         catalog.items = []
         await router.push('/owner')
     })
 }
 </script>
 <template>
-    <section class="workspace stack">
+    <section class="workspace stack editor">
         <RouterLink to="/owner">Моё жильё</RouterLink>
         <h1>{{ id ? 'Новая версия объявления' : 'Новое объявление' }}</h1>
         <details v-if="id" open>
@@ -86,6 +125,7 @@ function submit() {
             <TaskState :error="history.error.value" :busy="history.busy.value" />
             <button v-if="history.cursor.value" @click="history.load(true)">Ещё версии</button>
         </details>
+        <button v-if="!ready && error" @click="load">Повторить загрузку</button>
         <form v-if="ready" @submit.prevent="submit">
             <fieldset v-if="!id" class="panel">
                 <legend>Адрес в Омске</legend>
@@ -117,6 +157,7 @@ function submit() {
                     </div>
                 </div>
             </details>
+            <h2>О жилье</h2>
             <label>Описание<textarea v-model.trim="data.description" required maxlength="5000"></textarea></label>
             <label>Правила проживания<textarea v-model.trim="data.rules" maxlength="5000"></textarea></label>
             <fieldset>
@@ -125,6 +166,8 @@ function submit() {
                     <input v-model="data.amenity_ids" type="checkbox" :value="entry.id">{{ entry.name }}
                 </label>
             </fieldset>
+            <h2>Стоимость аренды</h2>
+            <small>Укажите цену за ночь, за месяц или оба тарифа.</small>
             <div class="pair">
                 <label v-for="kind in ['daily', 'monthly']" :key="kind">{{ kind === 'daily' ? 'За ночь, ₽' : 'За месяц, ₽' }}
                     <input v-model.trim="rates[kind]" inputmode="decimal" pattern="[0-9]{1,12}([.,][0-9]{1,2})?">
@@ -140,7 +183,8 @@ function submit() {
             </div>
             <button v-if="data.availability.length < 100" type="button"
                 @click="data.availability.push({ start: '', end: '' })">Добавить период</button>
-            <label>Фото · до 10 файлов по 5 МБ
+            <h2>Фотографии</h2>
+            <label>До 10 файлов по 5 МБ · JPEG, PNG или WebP
                 <input type="file" multiple accept="image/jpeg,image/png,image/webp" :disabled="busy" @change="upload">
             </label>
             <div class="actions">
@@ -148,7 +192,7 @@ function submit() {
                     <img v-if="previews.has(photo)" :src="previews.get(photo)" alt="Новое фото" width="144">
                     <ProtectedImage v-else :path="version + '/photos/' + photo" />
                     <button v-if="n" type="button" @click="data.photo_ids.unshift(...data.photo_ids.splice(n, 1))">На обложку</button>
-                    <button type="button" @click="data.photo_ids.splice(n, 1)">Убрать фото</button>
+                    <button type="button" @click="removePhoto(photo, n)">Убрать фото</button>
                 </div>
             </div>
             <button type="button" @click="previewing = true; preview.showModal()">Предпросмотр объявления</button>

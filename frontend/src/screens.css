@@ -88,6 +88,9 @@ article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
 .messages { display: grid; gap: 12px; align-items: start; grid-template-columns: minmax(0, 1fr) }
 .message { background: var(--surface); padding: 14px 18px; max-width: 84%; justify-self: start; border-radius: 16px 16px 16px 4px }
 .message.own { justify-self: end; background: var(--tint); border-radius: 16px 16px 4px }
+.composer { gap: 10px; grid-template-columns: minmax(0, 1fr) auto; align-items: center }
+.composer label { grid-column: 1 / -1 }
+.composer button { padding-inline: 25px }
 .deal { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(295px, 1fr); gap: clamp(24px, 4vw, 80px); align-items: start }
 .ticket { grid-area: 1 / 2; box-shadow: 0 5px 25px #21134209 }
 .ticket a { font-size: 18px; font-weight: 740; text-underline-offset: 5px }
@@ -158,6 +161,30 @@ article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
     .illus { width: 116px }
 }
 
-.portfolio { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(345px, 100%), 1fr)); gap: 22px; align-items: start }
-.portfolio .photo { aspect-ratio: 1.85 }
+.portfolio { display: grid; gap: 0 }
+.portfolio .photo { aspect-ratio: 1.5 }
+.portfolio .photo a { width: 100%; height: 100%; min-width: 0 }
+.portfolio .record { padding: 20px 0; border-width: 1px 0 0; border-radius: 0; align-content: center }
+.record-heading h1 { margin-right: auto }
+@media (max-width: 540px) {
+    .record-heading h1:has(em) { width: 100% }
+    .composer small { display: none }
+    .composer button { grid-column: 1 / -1 }
+}
+.state { color: #53439f; font-size: 13px; font-weight: 720; padding: 4px 9px; border-radius: 6px; background: var(--tint) }
+.state.APPROVED { background: #e2f5ee; color: #12634a }
+.state.REJECTED, .state.CHANGES_REQUESTED { background: #fff1df; color: #884510 }
+@media (min-width: 690px) {
+    .portfolio .record { grid-template-columns: minmax(190px, 26%) 1fr; column-gap: 26px; align-items: center }
+    .portfolio .photo { grid-row: span 3 }
+}
+.password { position: relative; display: grid; gap: 7px }
+.password input { padding-right: 50px }
+.password .plain { position: absolute; bottom: 0; right: 0; width: 46px; color: var(--muted) }
+.auth > a { justify-self: center }
+.editor { max-width: 760px }
+.editor h2 { border-top: 1px solid var(--line); padding-top: 24px; margin-top: 8px }
+.editor input[type=file] { border-style: dashed; padding: var(--space); background: var(--surface) }
+.editor input::file-selector-button { padding: 8px; border: 0; color: var(--blue); background: var(--tint); cursor: pointer }
+.editor .actions img { aspect-ratio: 1.4; object-fit: cover; border-radius: 8px }
 .preview-photo { width: 100%; border-radius: 12px }

@@ -10,7 +10,7 @@ const section = useRoute().query.tab
 const complaints = section === 'complaints'
 const permissions = section === 'permissions'
 const { rows, cursor, load, fetchPage, busy, error, notice, run } =
-    usePage(complaints ? 'moderation/complaints' : 'moderation/listing-versions')
+    usePage(complaints ? 'moderation/complaints' : 'moderation/listing-versions', { immediate: !permissions })
 const catalog = useCatalog()
 const decisions = reactive({})
 const reasons = reactive({})

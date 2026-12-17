@@ -1,11 +1,11 @@
 <script setup>
 import { useCatalog } from './catalog'
-const catalog = useCatalog()
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { account, post, request } from './api'
 import { poll, time, usePage, useTask } from './shared'
 
+const catalog = useCatalog()
 const path = 'conversations/' + useRoute().params.id
 const messages = path + '/messages'
 const { rows, cursor, error, load, busy } = usePage(messages)
@@ -16,15 +16,20 @@ const text = ref('')
 const sending = useTask()
 let attempt
 onMounted(() => sending.run(async () => { thread.value = await request(path) }))
+let syncing = false
 async function sync() {
-    if (busy.value) return
-    const page = await request(messages)
-    error.value = ''
-    const known = new Set(rows.value.map(row => row.id))
-    if (page.next_cursor && !page.items.some(row => known.has(row.id))) {
-        rows.value = page.items
-        cursor.value = page.next_cursor
-    } else rows.value = [...page.items.filter(row => !known.has(row.id)), ...rows.value]
+    if (busy.value || syncing) return
+    syncing = true
+    try {
+        const page = await request(messages)
+        if (busy.value) return
+        error.value = ''
+        const known = new Set(rows.value.map(row => row.id))
+        if (page.next_cursor && !page.items.some(row => known.has(row.id))) {
+            rows.value = page.items
+            cursor.value = page.next_cursor
+        } else rows.value = [...page.items.filter(row => !known.has(row.id)), ...rows.value]
+    } finally { syncing = false }
 }
 poll(() => sync().catch(reason => { error.value = reason.message }), 4000)
 function send() {
@@ -54,8 +59,10 @@ function send() {
                 <p>{{ row.body }}</p>
             </div>
         </div>
-        <form v-if="account.status === 'ACTIVE'" @submit.prevent="send">
-            <label>Сообщение<textarea v-model="text" required maxlength="4000" :disabled="sending.busy.value"></textarea></label>
+        <form v-if="account.status === 'ACTIVE'" class="composer" @submit.prevent="send">
+            <label>Сообщение<textarea v-model="text" required maxlength="4000" :disabled="sending.busy.value"
+                @keydown.ctrl.enter.prevent="text.trim() && send()"></textarea></label>
+            <small>Ctrl + Enter для отправки</small>
             <button class="primary" :disabled="!text.trim() || sending.busy.value">Отправить</button>
         </form>
     </section>

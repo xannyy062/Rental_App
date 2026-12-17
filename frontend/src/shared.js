@@ -40,7 +40,7 @@ export function useTask() {
     return { busy, error, notice, run }
 }
 
-export function usePage(path) {
+export function usePage(path, { immediate = true } = {}) {
     const state = useTask()
     const rows = ref([])
     const cursor = ref(null)
@@ -51,7 +51,7 @@ export function usePage(path) {
         cursor.value = data.next_cursor
     }
     const load = (more = false) => state.run(() => fetchPage(more))
-    onMounted(() => load())
+    if (immediate) onMounted(() => load())
     return { ...state, rows, cursor, load, fetchPage }
 }
 
