@@ -1,5 +1,6 @@
 """Owner listing creation and full version submissions."""
 
+import json
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
@@ -130,6 +131,10 @@ class VersionReply(BaseModel):
     created_at: datetime
 
 
+class EditableVersion(VersionReply):
+    fields: dict[str, object] | None = None
+
+
 def to_reply(row: Record) -> VersionReply:
     return VersionReply(
         id=row["id"],
@@ -195,8 +200,10 @@ def create_listing_submissions_router(
     ) -> VersionReply:
         return await submit(request, response, body, listing_id=id)
 
-    @router.get("/{id}/versions/{version_id}")
-    async def get_owner_version(request: Request, id: UUID, version_id: UUID) -> VersionReply:
+    @router.get("/{id}/versions/{version_id}", response_model_exclude_none=True)
+    async def get_owner_version(
+        request: Request, id: UUID, version_id: UUID, include_fields: bool = False
+    ) -> EditableVersion:
         actor = await active_actor(request)
         try:
             async with connections() as connection:
@@ -205,7 +212,10 @@ def create_listing_submissions_router(
             raise ApiProblemError("unavailable") from exc
         if row is None:
             raise ApiProblemError("not-found")
-        return to_reply(row)
+        return EditableVersion(
+            **to_reply(row).model_dump(),
+            fields=json.loads(row["fields"]) if include_fields else None,
+        )
 
     @router.get("/{id}/versions/{version_id}/photos/{photo_id}")
     async def get_submitted_photo(

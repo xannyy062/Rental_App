@@ -183,6 +183,45 @@ def test_register_issue_rotate_and_revoke(accounts_client: tuple[str, TestClient
     asyncio.run(check_database())
 
 
+def test_shared_cookie_cannot_change_identity_on_renewal_or_logout(
+    accounts_client: tuple[str, TestClient],
+) -> None:
+    _, client = accounts_client
+    owner = client.post("/v1/accounts", json=REGISTRATION).json()["id"]
+    credentials = {k: REGISTRATION[k] for k in ("email", "password")}
+    denied = client.post(
+        "/v1/auth/token", json=credentials, headers={"Origin": "https://other.example.net"}
+    )
+    assert denied.status_code == 403
+    assert "set-cookie" not in denied.headers
+    verify_contract("/v1/auth/token", "POST", denied)
+    assert (
+        client.post("/v1/auth/token", json=credentials, headers={"Origin": ORIGIN}).status_code
+        == 200
+    )
+    stale = {"Origin": ORIGIN, "X-Expected-Account": str(uuid4())}
+    for method, path in (("POST", "refresh"), ("DELETE", "session")):
+        rejected = client.request(method, f"/v1/auth/{path}", headers=stale)
+        assert rejected.status_code == 401
+        assert "set-cookie" not in rejected.headers
+    matching = {"Origin": ORIGIN, "X-Expected-Account": owner}
+    assert client.post("/v1/auth/refresh", headers=matching).status_code == 200
+    assert client.delete("/v1/auth/session", headers=matching).status_code == 204
+
+
+def test_registration_has_a_separate_budget(accounts_client: tuple[str, TestClient]) -> None:
+    _, client = accounts_client
+    assert client.post("/v1/accounts", json=REGISTRATION).status_code == 201
+    for _ in range(9):
+        assert client.post("/v1/accounts", json=REGISTRATION).status_code == 409
+    limited = client.post("/v1/accounts", json=REGISTRATION)
+    verify_contract("/v1/accounts", "POST", limited)
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+    credentials = {k: REGISTRATION[k] for k in ("email", "password")}
+    assert client.post("/v1/auth/token", json=credentials).status_code == 200
+
+
 def test_auth_errors_are_redacted_and_requests_are_limited(
     accounts_client: tuple[str, TestClient],
 ) -> None:
@@ -273,6 +312,9 @@ def test_versioned_bookings_persist_and_scope_access(
     pending = client.get(location, headers=actor)
     verify_contract("/v1/bookings/{id}", "GET", pending, identifier=first_body["id"])
     assert "private_address" not in pending.json()
+    assert pending.json()["role"] == "tenant"
+    assert pending.json()["can_cancel"] is True
+    assert pending.json()["public_listing"]["address"] == "Demo Street 1"
     asyncio.run(
         execute("UPDATE bookings SET status = 'CONFIRMED' WHERE id = $1::uuid", first_body["id"])
     )
@@ -317,6 +359,13 @@ def test_versioned_bookings_persist_and_scope_access(
     assert page2.json()["next_cursor"] is None
     assert client.get(endpoint, headers=stranger, params={"cursor": cursor}).status_code == 422
     assert client.get(endpoint, headers=stranger).json() == {"items": [], "next_cursor": None}
+    asyncio.run(
+        execute("UPDATE listings SET moderator_hidden = true WHERE id = $1", intent["listing_id"])
+    )
+    hidden = client.get(location, headers=actor)
+    assert hidden.status_code == 200 and "public_listing" not in hidden.json()
+    assert hidden.json()["total_price"] == first_body["total_price"]
+    assert "private_address" in hidden.json()
 
 
 def test_v1_route_parity() -> None:
@@ -428,6 +477,12 @@ def test_public_catalog_and_moderation_use_postgresql(
     assert [item["id"] for item in search.json()["items"]] == [listing_id]
     assert client.get("/v1/listings", params={"max_rate": "2500.49"}).json()["items"] == []
     assert client.get(listing + "/availability", params=ranges).json() == {"periods": [ranges]}
+    for kind, expected in (("daily", "15003.00"), ("monthly", "5806.45")):
+        quote = client.get(listing + "/availability", params={**ranges, "rental_type": kind})
+        assert quote.json()["total_price"] == expected
+    reviews = client.get(listing + "/reviews")
+    verify_contract("/v1/listings/{id}/reviews", "GET", reviews, identifier=listing_id)
+    assert reviews.json()["review_count"] == 0
 
     reserved = client.post(
         "/v1/bookings",
@@ -440,6 +495,8 @@ def test_public_catalog_and_moderation_use_postgresql(
         },
     )
     assert reserved.status_code == 201
+    occupied = client.get(listing + "/availability", params={**ranges, "rental_type": "daily"})
+    assert "total_price" not in occupied.json()
     assert (
         client.get("/v1/listings", params={**ranges, "rental_type": "monthly"}).json()["items"]
         == []
@@ -1106,9 +1163,18 @@ def test_listing_submissions_hide_until_moderated(
     old_version = initial.headers["Location"]
     public_photo = f"{path}/photos/{photo}"
     assert client.get(old_version, headers=owner).json() == data
+    editable = old_version + "?include_fields=true"
+    fields = client.get(editable, headers=owner).json()["fields"]
+    assert fields == {**details, "latitude": None, "longitude": None}
+    assert client.get(editable, headers=reviewer).status_code == 404
+    assert client.get(path + "/reviews").status_code == 404
     assert client.get(old_version, headers=reviewer).status_code == 404
     assert client.get(path).status_code == 404
     assert client.get(public_photo).status_code == 404
+    inventory = f"/v1/accounts/me/listings?listing_id={data['listing_id']}"
+    assert client.get(inventory, headers=owner).json()["items"][0]["cover_id"] == photo
+    assert client.get(inventory, headers=reviewer).json()["items"] == []
+    assert photo not in client.get("/v1/listings").text
     review_photo = f"{old_version}/photos/{photo}"
     assert client.get(review_photo).status_code == 401
     assert client.get(review_photo, headers=owner).headers["content-type"] == "image/jpeg"
@@ -1148,6 +1214,17 @@ def test_listing_submissions_hide_until_moderated(
     invalid_period = details | {"availability": [{"start": "2032-01-15", "end": "2032-01-10"}]}
     assert client.post(f"{path}/versions", headers=owner, json=invalid_period).status_code == 422
     assert client.post(f"{path}/versions", headers=reviewer, json=details).status_code == 404
+    asyncio.run(
+        execute(
+            "UPDATE accounts SET is_moderator = true WHERE email = $1", "listing-owner@example.net"
+        )
+    )
+    assert data["id"] not in client.get(queue, headers=owner).text
+    self_review = client.post(
+        f"{old_version}/moderation-decisions", headers=owner, json={"outcome": "APPROVED"}
+    )
+    assert self_review.status_code == 403
+    assert client.get(path).status_code == 404
     decision = client.post(
         f"{old_version}/moderation-decisions", headers=reviewer, json={"outcome": "APPROVED"}
     )
@@ -1155,6 +1232,10 @@ def test_listing_submissions_hide_until_moderated(
     version = client.get(path)
     verify_contract("/v1/listings/{id}", "GET", version, identifier=data["listing_id"])
     assert version.json()["photo_ids"] == [photo]
+    cards = client.get("/v1/listings")
+    verify_contract("/v1/listings", "GET", cards)
+    assert cards.json()["items"][0]["photo_ids"] == [photo]
+    assert neighbor_photo.json()["id"] not in cards.text
     assert version.json()["amenity_codes"] == ["wifi"]
     assert "17342" not in version.text
     public = client.get(public_photo)

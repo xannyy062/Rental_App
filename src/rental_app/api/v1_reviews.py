@@ -21,6 +21,7 @@ from rental_app.accounts.service import AccountService
 from rental_app.api.cursors import Cursors
 from rental_app.api.problems import ApiProblemError
 from rental_app.bookings.v1_booking import Connections
+from rental_app.catalog.postgres import CatalogPostgres
 
 type Rating = Annotated[int, Field(ge=1, le=5, strict=True)]
 type ReviewBody = Annotated[
@@ -85,6 +86,21 @@ def create_review_router(
         review = public_review(row)
         response.headers["Location"] = f"/v1/accounts/{recipient}/reviews/{review.id}"
         return review
+
+    @router.get("/listings/{id}/reviews", tags=["catalog"])
+    async def listing_reviews(
+        id: UUID,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        cursor: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
+    ) -> PublicReviewsPage:
+        try:
+            async with connections() as connection:
+                row = await CatalogPostgres(connection).public(id)
+        except (PostgresError, InterfaceError, OSError, TimeoutError) as exc:
+            raise ApiProblemError("unavailable") from exc
+        if row is None:
+            raise ApiProblemError("not-found")
+        return await list_reviews(row["landlord_id"], limit, cursor)
 
     @router.get("/accounts/{id}/reviews", tags=["accounts"])
     async def list_reviews(

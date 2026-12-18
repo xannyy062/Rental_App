@@ -21,6 +21,7 @@ from rental_app.bookings.domain.errors import (
     InvalidTariffError,
     PermissionDenied,
 )
+from rental_app.bookings.domain.rules import can_cancel
 from rental_app.bookings.domain.values import BookingStatus, RentalType
 from rental_app.bookings.ports import BookingStoreError
 from rental_app.bookings.services.booking_service import ListingUnavailableError
@@ -38,6 +39,7 @@ from rental_app.bookings.v1_history import (
     WrongBookingStateError,
 )
 from rental_app.bookings.v1_storage import PostgresBookingQueries
+from rental_app.catalog.postgres import CatalogPostgres
 from rental_app.contracts.postgres import PostgresContracts
 
 type BookingRole = Literal["tenant", "landlord"]
@@ -105,13 +107,22 @@ class ContractMetadata(BaseModel):
     final: PdfProgress | None
 
 
+class ListingPreview(BaseModel):
+    id: UUID
+    address: str
+    photo_ids: list[UUID]
+
+
 class BookingDetails(BookingSummary):
+    role: BookingRole
+    can_cancel: bool
     total_price: str
     currency: Literal["RUB"]
     deadline_at: datetime
     rental_type: RentalType
     rental_rules: str
     private_address: str | None = None
+    public_listing: ListingPreview | None = None
 
 
 def summary_fields(row: Record) -> dict[str, object]:
@@ -202,6 +213,9 @@ def create_v1_bookings_router(
         try:
             async with connections() as connection:
                 row = await PostgresBookingQueries(connection).find(id, account.id)
+                preview = (
+                    await CatalogPostgres(connection).preview(row["listing_id"]) if row else None
+                )
         except (PostgresError, InterfaceError, OSError):
             raise ApiProblemError("unavailable") from None
         if row is None:
@@ -209,12 +223,21 @@ def create_v1_bookings_router(
         return BookingDetails.model_validate(
             {
                 **summary_fields(row),
+                "role": row["role"],
+                "can_cancel": can_cancel(
+                    row["status"],
+                    is_tenant=row["role"] == "tenant",
+                    instant=row["instant"],
+                    deadline=row["deadline_at"],
+                    checkin=row["checkin_at"],
+                ),
                 "total_price": format(row["total_price"], ".2f"),
                 "currency": row["currency"],
                 "deadline_at": row["deadline_at"],
                 "rental_type": row["rental_type"],
                 "rental_rules": row["rental_rules"],
                 "private_address": row["private_address"],
+                "public_listing": dict(preview) if preview else None,
             }
         )
 

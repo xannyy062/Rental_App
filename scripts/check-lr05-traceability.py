@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MATRIX = ROOT / "docs" / "traceability.md"
-OPEN = {"NFR-06": "Частично:"}
+RECOVERY_TEST = "../tests/test_v1_lifecycle_recovery.py"
 
 
 def main() -> int:
@@ -20,15 +20,16 @@ def main() -> int:
         links = re.findall(r"\]\(([^)#]+)", evidence)
         if not links or not all((MATRIX.parent / link).is_file() for link in links):
             missing.append(f"{requirement}: missing or broken evidence")
-        if requirement in OPEN and not status.startswith(OPEN[requirement]):
-            missing.append(f"{requirement}: update the tracked deferral in a reviewed change")
-        if requirement not in OPEN and not any(link.startswith("../tests/") for link in links):
+        incomplete = RECOVERY_TEST not in links or status.startswith("Частично")
+        if requirement == "NFR-06" and incomplete:
+            missing.append("NFR-06: missing scheduler recovery evidence")
+        if not any(link.startswith("../tests/") for link in links):
             missing.append(f"{requirement}: no executable evidence linked")
-    if len(observed) < 8 or OPEN.keys() - observed:
+    if len(observed) < 8 or "NFR-06" not in observed:
         missing.append("The Must matrix is incomplete")
     for item in missing:
         print(item)
-    print(f"{len(observed)} Must rows tracked; {len(OPEN)} not fully verified")
+    print(f"{len(observed)} Must rows checked for executable evidence")
     return int(bool(missing))
 
 

@@ -261,6 +261,13 @@ paths:
         '400': {description: Некорректный JSON., content: *problemContent}
         '409': {description: Email уже зарегистрирован., content: *problemContent}
         '422': {description: Невалидные поля., content: *problemContent}
+        '429': &authRateLimit
+          description: Превышен лимит обращений.
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+              example: 30
+          content: *problemContent
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/accounts/me:
@@ -305,14 +312,9 @@ paths:
               example: {access_token: mock-jwt, token_type: Bearer, expires_in: 900}
         '400': {description: Некорректный JSON., content: *problemContent}
         '401': {description: Неверные учётные данные., content: *problemContent}
+        '403': {description: Передан недопустимый Origin., content: *problemContent}
         '422': {description: Невалидные поля., content: *problemContent}
-        '429': &authRateLimit
-          description: Превышен лимит обращений.
-          headers:
-            Retry-After:
-              schema: {type: integer, minimum: 1}
-              example: 30
-          content: *problemContent
+        '429': *authRateLimit
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/auth/refresh:
@@ -330,6 +332,11 @@ paths:
           description: Разрешённый источник cookie-запроса.
           schema: {type: string, format: uri}
           example: https://rental.example.net
+        - &expectedAccount
+          name: X-Expected-Account
+          in: header
+          description: UUID профиля вкладки. При несовпадении с cookie сервер возвращает 401 без изменения сессии.
+          schema: {$ref: '#/components/schemas/UUID'}
       responses:
         '200': *tokenResponse
         '401': {description: Нет действительного refresh-токена., content: *problemContent}
@@ -344,7 +351,7 @@ paths:
       tags: [accounts]
       security:
         - refreshCookie: []
-      parameters: [*originParameter]
+      parameters: [*originParameter, *expectedAccount]
       responses:
         '204':
           description: Refresh отозван, access истечёт в конце своего срока.
@@ -573,6 +580,10 @@ paths:
       tags: [catalog]
       parameters:
         - *catalogId
+        - name: include_fields
+          in: query
+          description: Включить значения формы для новой версии, только для владельца.
+          schema: {type: boolean, default: false}
         - name: version_id
           in: path
           required: true
@@ -625,6 +636,10 @@ paths:
       security: []
       parameters:
         - *catalogId
+        - name: rental_type
+          in: query
+          description: Запросить предварительную цену в рублях на весь свободный период.
+          schema: {type: string, enum: [daily, monthly]}
         - <<: *catalogStart
           required: true
         - <<: *catalogEnd
@@ -639,6 +654,7 @@ paths:
                 additionalProperties: false
                 required: [periods]
                 properties:
+                  total_price: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
                   periods:
                     type: array
                     items: {$ref: '#/components/schemas/AvailabilityPeriod'}
@@ -656,7 +672,7 @@ paths:
       parameters: [*catalogLimit, *catalogCursor]
       responses:
         '200':
-          description: Версии на рассмотрении; только для действующего модератора.
+          description: Версии на рассмотрении, кроме объявлений самого модератора.
           content:
             application/json:
               schema:
@@ -678,6 +694,7 @@ paths:
     post:
       operationId: decideListingModeration
       summary: Принять решение по версии объявления
+      description: Действующий модератор не может рассмотреть собственное объявление. Сервер вернёт 403.
       tags: [catalog]
       parameters:
         - *catalogId
@@ -814,6 +831,24 @@ paths:
         '404': {description: Сделка недоступна автору., content: *problemContent}
         '409': {description: Сделка не завершена или отзыв этой стороны уже существует., content: *problemContent}
         '422': {description: Невалидная оценка или тело., content: *problemContent}
+        '500': {description: Непредвиденная ошибка., content: *problemContent}
+        '503': {description: Хранилище недоступно., content: *problemContent}
+  /v1/listings/{id}/reviews:
+    get:
+      operationId: listListingOwnerReviews
+      summary: Получить публичные отзывы о владельце опубликованного жилья
+      tags: [catalog]
+      security: []
+      parameters: [*catalogId, *catalogLimit, *catalogCursor]
+      responses:
+        '200':
+          description: Публичная репутация без идентификатора владельца.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicReviewsPage'}
+              example: {items: [], next_cursor: null, average_rating: null, review_count: 0}
+        '404': {description: Объявление недоступно., content: *problemContent}
+        '422': {description: Некорректный запрос., content: *problemContent}
         '500': {description: Непредвиденная ошибка., content: *problemContent}
         '503': {description: Хранилище недоступно., content: *problemContent}
   /v1/accounts/{id}/reviews:
@@ -1425,7 +1460,10 @@ paths:
       operationId: listMyListings
       summary: Получить собственные объявления всех состояний
       tags: [catalog]
-      parameters: [*catalogLimit, *catalogCursor]
+      parameters:
+        - *catalogLimit
+        - *catalogCursor
+        - {name: listing_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
       responses:
         '200':
           description: Страница объявлений текущего владельца.
@@ -2158,6 +2196,19 @@ components:
         - type: object
           required: [total_price, currency, deadline_at, rental_type, rental_rules]
           properties:
+            role: {type: string, enum: [tenant, landlord]}
+            can_cancel: {type: boolean, description: Возможность отмены участником на момент чтения.}
+            public_listing:
+              type: object
+              description: Текущее публичное объявление, если доступно. Условия сделки закреплены отдельно.
+              additionalProperties: false
+              required: [id, address, photo_ids]
+              properties:
+                id: {$ref: '#/components/schemas/UUID'}
+                address: {type: string}
+                photo_ids:
+                  type: array
+                  items: {$ref: '#/components/schemas/UUID'}
             total_price: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
             currency: {type: string, const: RUB}
             deadline_at: {type: string, format: date-time}
@@ -2256,6 +2307,7 @@ components:
       additionalProperties: false
       required: [id, listing_id, version_number, moderation_status, created_at]
       properties:
+        fields: {$ref: '#/components/schemas/ListingVersionFields'}
         id: {$ref: '#/components/schemas/UUID'}
         listing_id: {$ref: '#/components/schemas/UUID'}
         version_number: {type: integer, minimum: 1}
@@ -2426,6 +2478,7 @@ components:
       additionalProperties: false
       required: [id, visibility, created_at, version_id, version_number, moderation_status, address]
       properties:
+        cover_id: {type: [string, 'null'], format: uuid}
         id: {$ref: '#/components/schemas/UUID'}
         visibility: {type: string}
         created_at: {type: string, format: date-time}

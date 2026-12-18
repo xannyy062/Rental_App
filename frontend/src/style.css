@@ -1,0 +1,193 @@
+:root {
+    font: 550 15px/1.48 'Manrope Variable', sans-serif;
+    color: #22212b;
+    --blue: #533aca;
+    --line: #e1e0e8;
+    --muted: #5e5c6b;
+    --control: 10px;
+    --radius: 16px;
+    --space: 16px;
+    --tint: #efecff;
+    --surface: #f6f5f9;
+    accent-color: var(--blue);
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p { margin: 0 }
+body:has(dialog[open]) { overflow: hidden }
+body { overflow-wrap: anywhere }
+h1 { font: 400 clamp(36px, 3.55vw, 58px)/1.14 Georgia, serif; letter-spacing: -.05em }
+em { color: var(--blue) }
+h2 { font-size: 19px; line-height: 1.32; letter-spacing: -.025em }
+small, .muted { color: var(--muted); font-size: 13px; font-weight: 550 }
+a { color: var(--blue); text-underline-offset: 4px }
+svg { flex-shrink: 0 }
+button, .action, a.primary, .toolbar, .brand, .row, .actions, .thumbs, .userbar, .photo, .back, .view-mode {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.row { justify-content: space-between; flex-wrap: wrap }
+.actions, .thumbs { flex-wrap: wrap }
+.actions > *, main section, .stack > * { min-width: 0; max-width: 100% }
+button, input, select, textarea, .action, a.primary {
+    font: inherit;
+    color: inherit;
+    border: 1px solid var(--line);
+    background: white;
+    padding: 0 16px;
+    min-height: 44px;
+    border-radius: var(--control);
+}
+button, .action, a.primary {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 14px;
+    justify-content: center;
+    text-align: center;
+    text-decoration: none;
+    transition: background .16s, color .16s;
+}
+button svg, .action svg, .back svg { width: 19px; height: 19px }
+button:hover, .action:hover, button.active { color: var(--blue); background: var(--tint) }
+button:not(:disabled):hover, .action:hover { border-color: #b6a9ec }
+button.plain { border: 0; padding: 0 6px; background: transparent; color: var(--blue) }
+.primary, a.primary { background: var(--blue); color: white; border: 0 }
+.primary:hover { background: #39229d; color: white }
+button:disabled { background: #efedf4; color: #666471; cursor: default }
+button, a, input, select { touch-action: manipulation }
+textarea { min-height: 96px; padding: 12px; width: 100%; resize: vertical }
+:focus-visible, article:focus { outline: 3px solid #816ddc; outline-offset: 3px }
+main:focus { outline: none }
+.round, .cycle { width: 36px; min-height: 36px; padding: 0; border-radius: 50%; flex-shrink: 0 }
+.back { text-decoration: none; font-weight: 700; font-size: 14px; color: inherit }
+.back:hover { color: var(--blue) }
+.stack, .panel, .record, .booking-bar, .choices {
+    display: grid;
+    gap: 18px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+}
+.panel, .record, .ticket { border: 1px solid var(--line); padding: 22px; border-radius: var(--radius) }
+.record { gap: 11px }
+.panel label { display: grid; gap: 6px }
+summary { cursor: pointer; font-weight: 700; padding-block: 12px }
+p { white-space: pre-line }
+#app { display: grid; grid-template-columns: clamp(210px, 18.3vw, 282px) minmax(0, 1fr); min-height: 100dvh }
+main { padding: 34px clamp(22px, 2.95vw, 58px) 60px; width: 100%; max-width: 1750px; margin: 0 auto }
+header {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow: auto;
+    background: var(--surface);
+    border-right: 1px solid var(--line);
+    padding: 32px 18px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    z-index: 1100;
+}
+header a { text-decoration: none; color: inherit }
+.brand { font-size: 31px; letter-spacing: -.055em; font-weight: 800; margin-left: 9px; line-height: 1.2 }
+.brand svg { width: 34px; color: var(--blue) }
+nav { display: grid; gap: 4px }
+nav a, .userbar > a, .picked a, .compact { display: flex; align-items: center; gap: 11px; font-weight: 670 }
+nav a { min-height: 46px; border-radius: 12px; padding: 0 14px; color: #565460 }
+nav svg, .userbar svg { width: 21px }
+nav a.router-link-active, nav a.current, nav a:hover { background: #e9e5fc; color: #4226ad }
+.userbar { position: relative; margin-top: auto; padding: 12px 6px 0; border-top: 1px solid var(--line); justify-content: space-between }
+.dropdown {
+    position: absolute;
+    bottom: 100%;
+    right: 0;
+    min-width: min(100%, 210px);
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 8px;
+    box-shadow: 0 8px 26px #19142a17;
+    max-height: 70dvh;
+    overflow-y: auto;
+}
+.dropdown a { display: block; padding: 10px; border-radius: 8px }
+.dropdown a:hover { background: var(--surface) }
+.compact { display: none }
+.choices { border-top: 1px solid var(--line); padding: 23px 6px 0 }
+.choices h2 { font-size: 17px }
+.illus { width: min(154px, 100%); margin: auto }
+.choices .muted { font-size: 14px; line-height: 1.55 }
+.picked { display: grid; grid-template-columns: minmax(0, 1fr) 24px; align-items: center; gap: 3px }
+.picked a { font-size: 13px; text-align: left; gap: 9px }
+.picked a.router-link-active { color: var(--blue) }
+.picked .photo { width: 50px; height: 52px; flex-shrink: 0; border-radius: 9px }
+.picked small { display: block; font-size: 12px; margin-top: 4px }
+.picked button.plain { color: var(--muted) }
+
+dialog {
+    color: inherit;
+    border: 0;
+    border-radius: 20px;
+    width: min(450px, 96vw);
+    max-height: 94dvh;
+    padding: 22px;
+}
+dialog::backdrop { background: #0c19395c }
+form, form > label, .pair label { display: grid; gap: 7px; min-width: 0 }
+form { gap: 18px; grid-template-columns: minmax(0, 1fr) }
+form h2 { font-size: 22px }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+label, legend { font-size: 14px; font-weight: 650 }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
+input, select { font-size: 16px; width: 100%; min-width: 0; padding: 8px 11px; font-weight: 500 }
+input, select, textarea { border-color: #bbb9ca }
+input:hover, select:hover, textarea:hover { border-color: #827a9d }
+[type=date] { padding-inline: 8px; font-variant-numeric: tabular-nums }
+.check { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; margin-right: 14px }
+.check input { accent-color: var(--blue); min-height: 0; width: 19px; height: 19px; margin: 0 }
+[role=alert] { color: #9d3329 }
+.filter-dialog { padding-block: 0; scroll-padding-block: 72px; width: min(510px, 96vw) }
+.filter-dialog .row { position: sticky; z-index: 1; background: white; padding-block: 14px }
+.filter-dialog .row:first-child { top: 0; border-bottom: 1px solid var(--line) }
+.filter-actions { bottom: 0; border-top: 1px solid var(--line) }
+.filter-dialog .check { padding-right: 5px }
+
+.map { height: max(360px, 64dvh); border-radius: 16px }
+.map .pin {
+    background: var(--blue);
+    color: white;
+    border-radius: 18px;
+    border: 2px solid white;
+    text-align: center;
+    font: 750 15px/40px 'Manrope Variable', sans-serif;
+}
+.map .leaflet-popup-content button { white-space: normal; width: 100% }
+
+@media (max-width: 1150px) {
+    header { padding-inline: 12px; gap: 20px }
+    nav a { padding-inline: 10px; font-size: 14px }
+    .choices { padding-inline: 0 }
+    .picked .photo { width: 38px; height: 44px }
+    main { padding-inline: 22px }
+}
+@media (max-width: 865px) {
+    #app { display: block }
+    header { position: relative; overflow: visible; height: auto; padding: 10px 16px; flex-direction: row; align-items: center; gap: 14px }
+    .compact { display: flex; margin-left: auto; gap: 4px }
+    nav, .choices { display: none }
+    .userbar { margin: 0; padding: 0; border: 0 }
+    .dropdown { bottom: auto; top: 100%; min-width: 215px }
+    .brand { margin: 0; font-size: 24px; gap: 6px }
+    .brand svg { width: 26px }
+    main { padding: 22px 16px 48px }
+}
+@media (max-width: 620px) {
+    .pair { grid-template-columns: minmax(0, 1fr) }
+    dialog, .panel, .ticket, .record { padding: var(--space) }
+    header { gap: 8px }
+    .userbar > a svg { display: none }
+    .userbar { gap: 4px }
+    h1 { font-size: 32px }
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
+}

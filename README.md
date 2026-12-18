@@ -16,6 +16,33 @@ Rental App — платформа аренды жилья между частн�
 
 ## Как запустить
 
+### Демонстрация Rental App на Windows (ЛР 8)
+
+Запустите Docker Desktop с Linux-контейнерами. Нужны PowerShell 7.3+, Node.js 24,
+интернет и свободные порты 8080 и 5173. Из корня проекта выполните
+
+```powershell
+pwsh -NoProfile -File ./scripts/demo/start.ps1
+```
+
+Скрипт выполняет `npm ci`, создаёт отдельный проект Compose с новым томом, применяет
+миграции, поднимает API, PostgreSQL, worker, RabbitMQ, Valkey и Mailpit. Затем через API
+создаёт и одобряет шесть синтетических объявлений с фото, выводит временные данные
+для входа и запускает Vite. Если npm отсутствует, скрипт получает npm 11.6.2
+из реестра, проверяет SHA-512 и распаковывает его в `tmp`.
+
+Откройте [каталог](http://127.0.0.1:5173/). Для одновременного показа ролей используйте
+разные профили браузера. Пароль из терминала общий для трёх учебных учётных записей.
+Съёмщик входит как `tenant@example.net`, владелец как `landlord@example.net`,
+модератор как `moderator@example.net`. Вводите только вымышленные данные.
+Дальнейшие шаги, получение кодов и остановка описаны в [сценарии показа](docs/catalog-demo.md).
+Для проверки на новом стенде с установленным Edge добавьте к команде `-Check`.
+Этот режим запускает линтер, Vitest, сборку и Playwright. Перед каждым набором
+проверок сессий предусмотрена минутная пауза для штатного лимита входа.
+Результаты и ограничения приведены в [отчёте об аудите](docs/reviews/full-project-audit.md).
+
+### Отдельный запуск сервера для разработки
+
 Для локального запуска backend установите [uv](https://docs.astral.sh/uv/getting-started/installation/).
 Команды проверены с uv 0.13.12.
 Команда `uv sync --locked` использует Python из `.python-version` и зависимости из `uv.lock`.
@@ -56,9 +83,8 @@ curl.exe -i http://localhost:8080/version
 Поле `tenant_id` имитирует идентификацию. В `production` маршрут отсутствует.
 Допустимые тарифы примера — `daily` и `monthly`.
 
-Проверьте наличие зоны IANA перед запуском. Если Windows не находит её,
-укажите `PYTHONTZPATH` с абсолютным путём к каталогу установленной базы
-с файлом `Asia/Omsk` и повторите команду. При отсутствии зоны маршрут отвечает HTTP 503.
+В Windows `uv sync --locked` устанавливает базу часовых поясов `tzdata`.
+Проверьте доступность зоны IANA перед запуском. При отсутствии зоны маршрут отвечает HTTP 503.
 
 ```powershell
 uv run python -c "from zoneinfo import ZoneInfo; print(ZoneInfo('Asia/Omsk'))"
@@ -88,7 +114,9 @@ $payload | curl.exe -i -H 'Content-Type: application/json' --data-binary '@-' ht
 ## Проверки в CI
 
 При открытии или обновлении PR в `main` и при push в `main` [workflow CI](.github/workflows/ci.yml)
-запускает три независимых задания: проверку документации, `Backend checks` и `Docker image builds`.
+запускает проверку документации, `Backend checks`, `Frontend checks` и `Docker image builds`.
+В `frontend/` на Node.js 24 выполняются `npm ci`, `npm audit --audit-level=high`,
+`npm run lint`, `npm test` и `npm run build`. Браузерные тесты запускаются отдельно на стенде.
 
 Для локального прогона `Backend checks` выполните из корня репозитория:
 
@@ -98,10 +126,14 @@ uv sync --locked
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy src/
-uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=70
+uv run --locked pytest --cov=src --cov-branch --cov-report=term-missing --cov-report=json:coverage.json
+uv run --locked python scripts/check-lr05-branches.py coverage.json
 ```
 
-Минимальное покрытие строк в `src/` — 70%. Mypy запускается до тестов.
+Порог покрытия ветвей — 70%. Для полного прогона нужны отдельные пустые базы
+`rental_migrations_test` и `rental_accounts_test` и переменные из задания `backend`.
+Без них часть тестов пропускается, итоговое покрытие отличается. Используйте
+только временные БД, поскольку тесты выполняют миграции в обе стороны.
 
 Задание `Docker image builds` проверяет Compose через `docker compose config --quiet`,
 собирает `rental-app:ci` с версией из SHA запуска и запускает один временный контейнер API.

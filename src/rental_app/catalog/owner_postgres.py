@@ -10,12 +10,15 @@ from rental_app.catalog.policy import VisibilityState
 AMENITIES = "SELECT id, code, name FROM amenities ORDER BY code"
 OWNED_LISTINGS = """
     SELECT l.id,l.visibility,l.created_at,v.id AS version_id,v.version_number,
-           v.moderation_status,v.public_address AS address
+           v.moderation_status,v.public_address AS address,
+           (SELECT photo_id FROM listing_photos WHERE listing_version_id = v.id
+            ORDER BY position LIMIT 1) AS cover_id
     FROM listings AS l JOIN LATERAL (
         SELECT v.* FROM listing_versions AS v WHERE v.listing_id = l.id
         ORDER BY v.version_number DESC LIMIT 1
     ) AS v ON TRUE
     WHERE l.landlord_id = $1 AND ($2::timestamptz IS NULL OR (l.created_at,l.id) < ($2,$3))
+        AND ($5::uuid IS NULL OR l.id = $5)
     ORDER BY l.created_at DESC,l.id DESC LIMIT $4
 """
 OWNS_LISTING = "SELECT id FROM listings WHERE landlord_id = $1 AND id = $2"
@@ -65,10 +68,10 @@ class PostgresOwnerListings:
         return await self.connection.fetch(AMENITIES)
 
     async def listings(
-        self, owner: UUID, cursor: tuple[datetime, UUID] | None, limit: int
+        self, owner: UUID, cursor: tuple[datetime, UUID] | None, limit: int, listing: UUID | None
     ) -> list[Record]:
         stamp, identifier = (None, None) if cursor is None else cursor
-        return await self.connection.fetch(OWNED_LISTINGS, owner, stamp, identifier, limit)
+        return await self.connection.fetch(OWNED_LISTINGS, owner, stamp, identifier, limit, listing)
 
     async def versions(
         self, owner: UUID, listing: UUID, cursor: tuple[datetime, UUID] | None, limit: int

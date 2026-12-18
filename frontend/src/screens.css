@@ -1,0 +1,190 @@
+.heading { margin-bottom: 24px; gap: 14px }
+.view-mode { background: var(--surface); padding: 4px; gap: 2px; border-radius: 13px; border: 1px solid var(--line) }
+.view-mode button { background: transparent; padding: 0 13px; min-height: 35px; border: 0; color: var(--muted); font-size: 13px }
+.view-mode button[aria-pressed=true] { color: inherit; background: white; box-shadow: 0 1px 5px #1c18231a; border-radius: 9px }
+.toolbar {
+    position: sticky;
+    top: 0;
+    background: #fffffffa;
+    padding: 11px 0 21px;
+    flex-wrap: wrap;
+    z-index: 1050;
+}
+.catalog .heading { margin-bottom: 16px }
+.toolbar small { margin-left: auto }
+.duration button { min-height: 34px }
+.duration button[aria-pressed=true] { color: #4226ad }
+.extras { margin: -4px 0 18px }
+.extras button { font-size: 13px; color: #4226ad; background: var(--tint); border: 0; min-height: 36px }
+.extras svg { width: 14px }
+.skeleton::after { content: ''; display: block; width: 64%; height: 14px; margin: 16px 0 34px; background: var(--surface) }
+.toolbar .lucide-chevron-down { width: 15px }
+.results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 31px 22px }
+article { position: relative; border-radius: 14px; scroll-margin-top: 110px }
+.cover { position: relative }
+.photo { background: #eeedf3; color: var(--muted); justify-content: center; aspect-ratio: 1.46; border-radius: 14px; overflow: hidden }
+.photo img, .large-photo img { width: 100%; height: 100%; display: block; object-fit: cover; animation: appear .2s ease-out }
+.caption { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 9px; padding-top: 13px; align-items: baseline }
+.caption h2 { font-size: 17px; line-height: 1.35; text-wrap: pretty }
+.caption strong { font-size: 18px; letter-spacing: -.034em; font-weight: 800 }
+.caption :nth-child(even) { text-align: right }
+.listing-link { color: inherit; text-decoration: none }
+.listing-link::after { content: ''; position: absolute; inset: 0; border-radius: 14px }
+.listing-link:hover { color: var(--blue) }
+.listing-link:focus-visible { outline: none }
+.listing-link:focus-visible::after { outline: 3px solid var(--blue); outline-offset: 4px }
+.compactMark, .cycle, .seen { position: absolute; right: 12px; z-index: 1 }
+.compactMark { top: 12px; width: 36px; min-height: 37px; border-radius: 11px; border: 0; background: #fffffff2; padding: 0 }
+.bookmark[aria-pressed=true] { background: var(--blue); color: white }
+.bookmark[aria-pressed=true] svg { fill: currentColor }
+.cover .photo button { z-index: 1 }
+.cycle { top: calc(50% - 18px); opacity: 0 }
+.cover:focus-within .cycle, article:hover .cycle { opacity: 1 }
+.seen { bottom: 11px; color: white; padding: 5px 9px; background: #191824bd; font-size: 12px; border-radius: 8px; pointer-events: none }
+.counter { position: absolute; left: 12px; bottom: 11px; color: white; font-size: 12px;
+    font-weight: 700; background: #171622c9; padding: 4px 9px; border-radius: 7px; pointer-events: none }
+.more { margin: 32px auto }
+.status { display: grid; gap: 16px; justify-items: center; padding: 60px 0; text-align: center }
+.feature { border-top: 1px solid var(--line); padding-top: 12px; font-size: 14px }
+.inspection .heading { margin-bottom: 10px }
+.housing {
+    display: grid;
+    gap: 22px clamp(22px, 3vw, 55px);
+    grid-template-columns: minmax(0, 1.55fr) minmax(305px, 1fr);
+    grid-template-areas: "images title" "images reserve" "description reserve" "description .";
+    align-items: start;
+}
+.summary { grid-area: title; display: grid; gap: 9px }
+.summary p { grid-row: 1; color: var(--muted) }
+.summary h1 { font-size: clamp(31px, 3vw, 52px) }
+.place { justify-self: start; font-size: 13px; min-height: 36px; padding-inline: 12px }
+.gallery { grid-area: images }
+.large-photo { position: relative; aspect-ratio: 1.33; border-radius: 16px; overflow: hidden }
+.large-photo button { position: absolute; top: calc(50% - 18px); left: 14px }
+.large-photo button:last-of-type { left: auto; right: 14px }
+.thumbs { margin: 14px 3px; gap: 13px }
+.thumbs button { width: min(94px, 21%); padding: 0; overflow: hidden; border: 0; border-radius: 9px }
+.thumbs button[aria-pressed=true] { outline: 2px solid var(--blue); outline-offset: 3px }
+.thumbs img { width: 100%; aspect-ratio: 1.45; object-fit: cover }
+.reservation { grid-area: reserve; background: #f8f7fd; border: 0; position: sticky; top: 12px }
+.reservation h2 { font-size: 26px; letter-spacing: -.04em }
+.reservation { container-type: inline-size }
+.panel.reservation label { display: grid; gap: 6px }
+@container (max-width: 320px) {
+    .reservation .dates { grid-template-columns: minmax(0, 1fr) }
+}
+.amenities, .amenities span { display: flex; align-items: center; gap: 8px }
+.amenities { flex-wrap: wrap; gap: 8px 22px }
+.amenities svg { width: 17px; color: #147251 }
+.description .actions a { margin-left: auto; font-size: 13px; color: var(--muted) }
+.booking-bar { gap: 12px }
+.booking-bar .row { font-size: 18px; border-top: 1px solid var(--line); padding-top: 15px }
+.booking-bar .primary { min-height: 49px; font-size: 15px }
+.description { grid-area: description; line-height: 1.6 }
+.description details, .description h2 { border-top: 1px solid var(--line); padding-top: 14px }
+.workspace { max-width: 1030px; margin: auto }
+.narrow { max-width: 520px; margin: 20px auto }
+.narrow form, .workspace form.panel { padding: 22px; background: var(--surface); border-radius: 16px }
+.messages { display: grid; gap: 12px; align-items: start; grid-template-columns: minmax(0, 1fr) }
+.message { background: var(--surface); padding: 14px 18px; max-width: 84%; justify-self: start; border-radius: 16px 16px 16px 4px }
+.message.own { justify-self: end; background: var(--tint); border-radius: 16px 16px 4px }
+.composer { gap: 10px; grid-template-columns: minmax(0, 1fr) auto; align-items: center }
+.composer label { grid-column: 1 / -1 }
+.composer button { padding-inline: 25px }
+.deal { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(295px, 1fr); gap: clamp(24px, 4vw, 80px); align-items: start }
+.ticket { grid-area: 1 / 2; box-shadow: 0 5px 25px #21134209 }
+.ticket a { font-size: 18px; font-weight: 740; text-underline-offset: 5px }
+.ticket h2 { border-top: 1px dashed #c3bfce; padding-top: 18px; font-size: 22px }
+.transaction { max-width: 1250px; margin: 0 auto; gap: 26px }
+.deal h1 { font-size: clamp(32px, 3vw, 50px) }
+.steps { list-style: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 0; margin: 0 0 14px }
+.steps li, .deadline { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 680; color: var(--muted) }
+.steps span { border-radius: 50%; width: 28px; height: 28px; display: grid; place-items: center; background: var(--surface) }
+.steps [aria-current] span { background: var(--blue); color: white }
+.steps .done span { background: #dcf4ea; color: #146449 }
+.steps svg { width: 16px }
+.deadline { background: var(--tint); padding: 15px; color: #49349e; border-radius: 12px }
+.deal .panel .primary { width: 100%; min-height: 49px }
+.deal .panel .actions { justify-content: space-between }
+.deal .panel .actions button { width: auto }
+.deal [role=status], .picked, .comparison .stack { animation: appear .22s ease-out }
+@keyframes appear { from { opacity: .5 } to { opacity: 1 } }
+@media (min-width: 1710px) {
+    .results:not(.comparison) { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+}
+@media (max-width: 1150px) {
+    .toolbar small { display: none }
+    .results { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 16px }
+    .comparison { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+    .toolbar { gap: 8px }
+    .toolbar button { padding-inline: 12px; font-size: 13px }
+    .deal { grid-template-columns: minmax(0, 1fr) 250px }
+    .steps li { gap: 4px; font-size: 12px }
+    .ticket { padding: 15px }
+}
+@media (max-width: 900px) {
+    .housing { grid-template-columns: minmax(0, 1fr) 280px }
+}
+@media (max-width: 720px) {
+    .results, .deal { grid-template-columns: minmax(0, 1fr) }
+    .ticket { grid-area: auto }
+    .housing { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "images" "reserve" "description"; gap: 16px }
+    .reservation, .toolbar { position: static }
+    .summary { grid-template-columns: 1fr auto }
+    .summary p { grid-column: 1 / -1 }
+    .inspection .heading { gap: 9px }
+    .toolbar { padding-top: 0 }
+    .heading { margin-bottom: 17px }
+    .cycle { opacity: 1 }
+    .caption h2 { font-size: 15px }
+    .steps li { flex-direction: column }
+    .reservation input { padding: 5px }
+    .catalog .toolbar { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)) }
+    .catalog .toolbar > button { padding: 0 6px; gap: 6px }
+    .catalog .duration { grid-column: 1 / -1 }
+    .duration button { flex: 1 }
+    .catalog .heading { margin-bottom: 12px }
+    .catalog .heading .view-mode { margin-left: auto }
+}
+@media (max-width: 540px) {
+    .catalog .heading .view-mode button { font-size: 0; gap: 0; padding-inline: 9px }
+    .catalog .heading { gap: 5px }
+    .catalog h1 { font-size: clamp(25px, 7.6vw, 32px) }
+}
+@media (min-width: 380px) and (max-width: 620px) {
+    .filter-dialog .pair, .reservation .dates { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    .filter-dialog input[type=date], .reservation input[type=date] { font-size: 14px; padding-inline: 5px }
+}
+@media (max-height: 740px) and (min-width: 866px) {
+    header { gap: 16px; padding-block: 16px }
+    .choices { gap: 10px; padding-top: 14px }
+    .illus { width: 116px }
+}
+
+.portfolio { display: grid; gap: 0 }
+.portfolio .photo { aspect-ratio: 1.5 }
+.portfolio .photo a { width: 100%; height: 100%; min-width: 0 }
+.portfolio .record { padding: 20px 0; border-width: 1px 0 0; border-radius: 0; align-content: center }
+.record-heading h1 { margin-right: auto }
+@media (max-width: 540px) {
+    .record-heading h1:has(em) { width: 100% }
+    .composer small { display: none }
+    .composer button { grid-column: 1 / -1 }
+}
+.state { color: #53439f; font-size: 13px; font-weight: 720; padding: 4px 9px; border-radius: 6px; background: var(--tint) }
+.state.APPROVED { background: #e2f5ee; color: #12634a }
+.state.REJECTED, .state.CHANGES_REQUESTED { background: #fff1df; color: #884510 }
+@media (min-width: 690px) {
+    .portfolio .record { grid-template-columns: minmax(190px, 26%) 1fr; column-gap: 26px; align-items: center }
+    .portfolio .photo { grid-row: span 3 }
+}
+.password { position: relative; display: grid; gap: 7px }
+.password input { padding-right: 50px }
+.password .plain { position: absolute; bottom: 0; right: 0; width: 46px; color: var(--muted) }
+.auth > a { justify-self: center }
+.editor { max-width: 760px }
+.editor h2 { border-top: 1px solid var(--line); padding-top: 24px; margin-top: 8px }
+.editor input[type=file] { border-style: dashed; padding: var(--space); background: var(--surface) }
+.editor input::file-selector-button { padding: 8px; border: 0; color: var(--blue); background: var(--tint); cursor: pointer }
+.editor .actions img { aspect-ratio: 1.4; object-fit: cover; border-radius: 8px }
+.preview-photo { width: 100%; border-radius: 12px }

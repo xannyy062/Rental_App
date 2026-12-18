@@ -199,7 +199,13 @@ def create_app(
             allow_origins=list(origins),
             allow_credentials=True,
             allow_methods=["GET", "POST", "DELETE"],
-            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                "Idempotency-Key",
+                "X-Request-Id",
+                "X-Expected-Account",
+            ],
         )
         app.include_router(create_accounts_router(account_service, origins))
         app.include_router(

@@ -44,8 +44,8 @@ class AccountService:
             raise InvalidCredentialError
         return account
 
-    async def refresh(self, token: str) -> Session:
-        claims = self._credentials.read(token, "refresh")
+    async def refresh(self, token: str, expected_account: str | None = None) -> Session:
+        claims = self._credentials.read_refresh(token, expected_account)
         async with self._stores(True) as store:
             if not await store.revoke_session(
                 claims.token_id, claims.account_id, token_digest(token)
@@ -56,8 +56,8 @@ class AccountService:
                 raise InvalidCredentialError
             return await self._issue(store, account)
 
-    async def logout(self, token: str) -> None:
-        claims = self._credentials.read(token, "refresh")
+    async def logout(self, token: str, expected_account: str | None = None) -> None:
+        claims = self._credentials.read_refresh(token, expected_account)
         async with self._stores(False) as store:
             if not await store.revoke_session(
                 claims.token_id, claims.account_id, token_digest(token)
