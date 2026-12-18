@@ -1,35 +1,80 @@
 <script setup>
 import { useCatalog } from './catalog'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { account, post, request } from './api'
-import { poll, time, usePage, useTask } from './shared'
+import { poll, time, useTask } from './shared'
 
 const catalog = useCatalog()
 const path = 'conversations/' + useRoute().params.id
 const messages = path + '/messages'
-const { rows, cursor, error, load, busy } = usePage(messages)
+const { run: loadHistory, error, busy } = useTask()
+const history = ref([])
+const sentMessages = ref([])
+const cursor = ref(null)
+const syncing = ref(false)
+const controller = new AbortController()
+let initialized = false
+
+// Date.parse() keeps only milliseconds. PostgreSQL sorts at microsecond precision.
+const fraction = stamp => (stamp.match(/\.(\d+)/)?.[1] ?? '').padEnd(6, '0')
+const descending = (a, b) => a < b ? 1 : a > b ? -1 : 0
+const rows = computed(() => [...history.value, ...sentMessages.value].sort((a, b) =>
+    Date.parse(b.created_at) - Date.parse(a.created_at)
+    || descending(fraction(a.created_at), fraction(b.created_at))
+    || descending(a.id, b.id)))
+
+function getPage(next) {
+    const suffix = next ? '?cursor=' + encodeURIComponent(next) : ''
+    return request(messages + suffix, { signal: controller.signal })
+}
+
+function mergeHistory(items) {
+    const byId = new Map(history.value.map(row => [row.id, row]))
+    for (const row of items) byId.set(row.id, row)
+    history.value = [...byId.values()]
+    sentMessages.value = sentMessages.value.filter(row => !byId.has(row.id))
+}
+
+function load(more = false) {
+    if (syncing.value || (more && !cursor.value)) return
+    return loadHistory(async () => {
+        const page = await getPage(more ? cursor.value : null)
+        mergeHistory(page.items)
+        cursor.value = page.next_cursor
+        initialized = true
+    })
+}
 const thread = ref(null)
 const other = computed(() => thread.value.tenant_id === account.value.id
     ? thread.value.landlord_id : thread.value.tenant_id)
 const text = ref('')
 const sending = useTask()
 let attempt
-onMounted(() => sending.run(async () => { thread.value = await request(path) }))
-let syncing = false
+onMounted(() => {
+    load()
+    sending.run(async () => { thread.value = await request(path) })
+})
+onUnmounted(() => controller.abort())
+
 async function sync() {
-    if (busy.value || syncing) return
-    syncing = true
+    if (busy.value || syncing.value) return
+    if (!initialized) return load()
+    syncing.value = true
     try {
-        const page = await request(messages)
-        if (busy.value) return
+        // A POST response can be ahead of the history already read through GET.
+        const known = new Set(history.value.map(row => row.id))
+        const incoming = []
+        let next = null
+        do {
+            const page = await getPage(next)
+            for (const row of page.items) incoming.push(row)
+            if (page.items.some(row => known.has(row.id))) break
+            next = page.next_cursor
+        } while (next)
+        mergeHistory(incoming)
         error.value = ''
-        const known = new Set(rows.value.map(row => row.id))
-        if (page.next_cursor && !page.items.some(row => known.has(row.id))) {
-            rows.value = page.items
-            cursor.value = page.next_cursor
-        } else rows.value = [...page.items.filter(row => !known.has(row.id)), ...rows.value]
-    } finally { syncing = false }
+    } finally { syncing.value = false }
 }
 poll(() => sync().catch(reason => { error.value = reason.message }), 4000)
 function send() {
@@ -37,7 +82,7 @@ function send() {
         const body = text.value.trim()
         if (body !== attempt?.body) attempt = { body, client_key: crypto.randomUUID() }
         const sent = await post(messages, attempt)
-        if (!rows.value.some(row => row.id === sent.id)) rows.value.unshift(sent)
+        if (!rows.value.some(row => row.id === sent.id)) sentMessages.value.push(sent)
         attempt = null
         text.value = ''
     })
@@ -52,7 +97,7 @@ function send() {
             <RouterLink :to="'/complaints/account/' + other">Пожаловаться на собеседника</RouterLink>
         </div>
         <TaskState :busy="busy" :error="error || sending.error.value" :empty="!rows.length" />
-        <button v-if="cursor" @click="load(true)">Ранние сообщения</button>
+        <button v-if="cursor" :disabled="busy || syncing" @click="load(true)">Ранние сообщения</button>
         <div class="messages" role="log">
             <div v-for="row in [...rows].reverse()" :key="row.id" class="message" :class="{ own: row.sender_id === account.id }">
                 <small>{{ row.sender_id === account.id ? 'Вы' : 'Собеседник' }} · {{ time(row.created_at) }}</small>
